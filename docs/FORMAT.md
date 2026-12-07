@@ -3308,6 +3308,18 @@ single-frame output (NOT a list); "close-enough preview, EXACT on output".
   away mid-hold), and `onRemoved`. Six buttons plus the field and counter set
   this node's width floor (`MIN_NODE_WIDTH`, §7.2's no-hard-coded-px rule);
   the counter is the element that gives way when the node is at that floor.
+  **The video's size is a badge on the preview (v0.110.26, owner ask:
+  "right now you have to generate an image first to calculate the size").**
+  The probe that feeds the counter already carries the stream's `width` /
+  `height`, the same numbers the outputs return; they used to be visible
+  only in the counter's hover title, and the counter is the element that
+  shrinks away. `videoSizeLabel(probe)` (pure, `W × H` or `''`) is shown
+  in `.epsfs-size`, absolutely positioned in the preview's corner so it
+  changes no widget height and no width floor, and stays readable over the
+  overlay (a codec the browser cannot play still has a probed size).
+  `setProbe(state, probe)` is the ONE write of `state.probe` and sets the
+  badge with it, so a new path or a failed probe can never leave an old size
+  on screen. An opaque wired source has no probe, so no badge.
   All of it driven by
   `currentTime = frame/fps` against the PROBED fps/frame_count (the LNL /
   core / cprb split: preview approximate, run-time extraction authoritative).

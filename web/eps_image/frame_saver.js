@@ -666,6 +666,19 @@ const CSS_TEXT = `
   font-style: italic;
   pointer-events: none;
 }
+.epsfs-size {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.6);
+  color: #eee;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.epsfs-size:empty { display: none; }
 .epsfs-strip {
   display: flex;
   align-items: center;
@@ -942,6 +955,7 @@ function createState(node, pathWidget, frameWidget) {
     playPauseBtn: null,
     frameInputEl: null,
     counterEl: null,
+    sizeEl: null,
     // stopRepeat() for each of the four hold-repeat buttons (−5/−1/+1/+5),
     // and the window `blur` listener that force-stops all of them -- both
     // filled in by buildControlStrip(), both torn down by wireNodeCleanup's
@@ -1114,8 +1128,32 @@ function buildVideoArea(state) {
   state.videoEl.preload = 'auto'
   state.videoEl.controls = false // this file owns the whole control surface -- see file header
   state.overlayEl = el('div', { className: 'epsfs-overlay', text: 'No video selected' })
+  // After the overlay in the DOM, so the size stays readable on top of it
+  // (a video the browser cannot play still has a probed size).
+  state.sizeEl = el('div', { className: 'epsfs-size' })
   wireVideoEvents(state)
-  return el('div', { className: 'epsfs-videowrap' }, [state.videoEl, state.overlayEl])
+  return el('div', { className: 'epsfs-videowrap' }, [state.videoEl, state.overlayEl, state.sizeEl])
+}
+
+/**
+ * The video's pixel size as shown on the preview: `1920 × 1080`, or '' while
+ * it is not known (no video, a probe in flight or failed, a wired source
+ * that only exists once the workflow runs). It is the probe's stream size,
+ * the same numbers the `width` / `height` outputs carry, so nothing has to be
+ * run to read it (owner ask 2026-12-06).
+ * @param {{width?: number, height?: number}|null} probe @returns {string}
+ */
+export function videoSizeLabel(probe) {
+  const width = Number(probe?.width)
+  const height = Number(probe?.height)
+  if (!(Number.isInteger(width) && width > 0 && Number.isInteger(height) && height > 0)) return ''
+  return `${width} \u00d7 ${height}`
+}
+
+/** The ONE write of `state.probe`, so the size badge can never be stale. */
+function setProbe(state, probe) {
+  state.probe = probe
+  if (state.sizeEl) state.sizeEl.textContent = videoSizeLabel(probe)
 }
 
 function buildControlStrip(state) {
@@ -1650,11 +1688,11 @@ async function startProbe(state, params) {
   try {
     const data = await getJson('/eps_frame_saver/probe', params)
     if (token !== state.probeToken) return // superseded by a later path change
-    state.probe = data
+    setProbe(state, data)
     clampFrameToProbeBounds(state)
   } catch (error) {
     if (token !== state.probeToken) return
-    state.probe = null
+    setProbe(state, null)
     // Self-healing remote detection (2026-07-30, remote-regression audit):
     // `refreshGating` fails OPEN -- one failed /config fetch at attach time
     // leaves `isLocal` null (treated local) forever, and a remote viewer
@@ -1691,7 +1729,7 @@ async function startProbe(state, params) {
 function refreshVideoSource(state) {
   state.sourceKey = sourceKeyOf(state, state.path) // v0.68.1 -- see createState
   state.videoPlayable = null
-  state.probe = null
+  setProbe(state, null)
   state.probeToken += 1
 
   // v0.9x (owner report 2026-09-10): `effectiveSource()` folds the wired
