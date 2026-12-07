@@ -184,7 +184,7 @@ def result(tmp_path_factory: pytest.TempPathFactory) -> dict:
     script = layout / "harness.mjs"
     script.write_text(HARNESS, encoding="utf-8")
     proc = subprocess.run(
-        [NODE, str(script)], capture_output=True, text=True, timeout=60, cwd=layout
+        [NODE, str(script)], capture_output=True, encoding="utf-8", timeout=60, cwd=layout
     )
     assert proc.returncode == 0, proc.stderr
     return json.loads(proc.stdout.strip().splitlines()[-1])

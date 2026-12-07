@@ -40,7 +40,7 @@ def test_collapse_all_from(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     proc = subprocess.run(
-        [NODE, str(script)], capture_output=True, text=True, timeout=30, cwd=tmp_path
+        [NODE, str(script)], capture_output=True, encoding="utf-8", timeout=30, cwd=tmp_path
     )
     assert proc.returncode == 0, proc.stderr
     got = json.loads(proc.stdout)
