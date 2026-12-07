@@ -408,7 +408,9 @@ class TestPreviewOnly:
             preview_only=True,
         )
         saved = result["ui"]["images"][0]
-        assert saved["subfolder"] == "shoot/lora_0.5"
+        # The subfolder comes back in the OS's own separators ("shoot\\lora_0.5"
+        # on Windows), which ComfyUI's /view resolves there (as on main).
+        assert saved["subfolder"] == os.path.join("shoot", "lora_0.5")
         match = TEMP_NAME_RE.match(saved["filename"])
         assert match and match["base"] == "Portrait_m2_i1_t3"
         assert (temp / "shoot" / "lora_0.5" / saved["filename"]).is_file()
