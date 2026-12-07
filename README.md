@@ -1735,6 +1735,11 @@ as an image.
   the `width` and `height` outputs give. A video wired in from a node other
   than Load Video only exists once the workflow runs, so it shows no size
   until then.
+- **A wired Load Video is followed.** Pick a different file in a Load Video
+  that is wired into the Frame Saver and the preview, the frame count and the
+  size switch to the new file straight away. Before v0.110.26 they kept
+  showing the old file until you re-wired, although Run already used the new
+  one.
 - **Outputs** `image`, `width`, `height` for the selected frame. The on-screen
   preview is best-effort (browser video seeking isn't always frame-perfect);
   the frame extracted on Run is exact (decoded server-side with PyAV).

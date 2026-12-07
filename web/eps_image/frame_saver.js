@@ -1821,11 +1821,52 @@ function resolveWiredVideo(node) {
     if (upstreamClass === 'LoadVideo') {
       const fileWidget = (upstream.widgets || []).find((w) => w && w.name === 'file')
       const ref = typeof fileWidget?.value === 'string' ? fileWidget.value.trim() : ''
-      if (ref) return { kind: 'input_ref', ref, title }
+      // `fileWidget` rides along (never part of `sourceKeyOf`) so fullResync
+      // can watch it: picking another file there changes OUR source too.
+      if (ref) return { kind: 'input_ref', ref, title, fileWidget }
+      return { kind: 'opaque', title, fileWidget }
     }
     return { kind: 'opaque', title }
   }
   return { kind: 'opaque', title: '(reroute loop)' }
+}
+
+/** Upstream Load Video `file` widget -> the Frame Saver nodes it feeds. */
+const upstreamFileWatchers = new WeakMap()
+
+/**
+ * A wired Load Video is this node's source, and its `file` widget can change
+ * without any wire moving. Before this, the preview, the frame count and the
+ * size kept describing the OLD file while a Run used the new one (adversarial
+ * review, 2026-12-06). The widget's callback is chained once; it re-runs the
+ * same `fullResync` every other trigger uses, whose source-key compare makes
+ * an unchanged pick free. A watcher whose node is gone, or that is no longer
+ * fed by this widget, drops out on the next change.
+ */
+function watchUpstreamFile(fileWidget, node) {
+  if (!fileWidget) return
+  let watchers = upstreamFileWatchers.get(fileWidget)
+  if (!watchers) {
+    watchers = new Set()
+    upstreamFileWatchers.set(fileWidget, watchers)
+    chainHook(
+      fileWidget,
+      'callback',
+      function () {
+        for (const watcher of [...watchers]) {
+          const state = nodeStates.get(watcher)
+          if (!state) {
+            watchers.delete(watcher)
+            continue
+          }
+          fullResync(state)
+          if (state.wired?.fileWidget !== fileWidget) watchers.delete(watcher)
+        }
+      },
+      { warn, label: 'upstream Load Video file-change resync' }
+    )
+  }
+  watchers.add(node)
 }
 
 /**
@@ -1857,6 +1898,7 @@ function effectiveSource(state) {
  * v0.60.0 onConnectionsChange wrap) call (see file header). */
 function fullResync(state) {
   state.wired = resolveWiredVideo(state.node)
+  watchUpstreamFile(state.wired?.fileWidget, state.node)
   // v0.68.1 (2026-08-21): compare the source tuple against what the <video>
   // already shows BEFORE touching it. This runs from attach, loadedGraphNode,
   // onConfigure AND every onConnectionsChange (output rewires included), and
