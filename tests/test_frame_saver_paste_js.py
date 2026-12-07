@@ -654,7 +654,7 @@ class TestWiredVideoInput:
     node (the same convention as the rest of this file)."""
 
     def test_wired_state_has_three_shapes(self, frame_saver_source: str) -> None:
-        body = _function_body(frame_saver_source, "resolveWiredVideo(node)")
+        body = _function_body(frame_saver_source, "resolveWiredVideo(node, fileWidgets = [])")
         assert "'LoadVideo'" in body
         assert "{ kind: 'input_ref', ref, title }" in body
         assert "{ kind: 'opaque', title }" in body
