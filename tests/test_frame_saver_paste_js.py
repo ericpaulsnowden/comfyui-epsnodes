@@ -647,7 +647,10 @@ class TestWiredVideoInput:
     def test_wired_state_has_three_shapes(self, frame_saver_source: str) -> None:
         body = _function_body(frame_saver_source, "resolveWiredVideo(node)")
         assert "'LoadVideo'" in body
-        assert "{ kind: 'input_ref', ref, title }" in body
+        # A Load Video also hands back its `file` widget, with or without a
+        # file picked, so fullResync can follow it (v0.110.26).
+        assert "{ kind: 'input_ref', ref, title, fileWidget }" in body
+        assert "{ kind: 'opaque', title, fileWidget }" in body
         assert "{ kind: 'opaque', title }" in body
         # reroutes are followed, with a hop cap (a loop must not hang attach)
         assert "'Reroute'" in body
