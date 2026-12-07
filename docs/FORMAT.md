@@ -3568,6 +3568,32 @@ single-frame output (NOT a list); "close-enough preview, EXACT on output".
   away mid-hold), and `onRemoved`. Six buttons plus the field and counter set
   this node's width floor (`MIN_NODE_WIDTH`, §7.2's no-hard-coded-px rule);
   the counter is the element that gives way when the node is at that floor.
+  **The video's size is a badge on the preview (v0.110.26, owner ask:
+  "right now you have to generate an image first to calculate the size").**
+  The probe that feeds the counter already carries the stream's `width` /
+  `height`, the same numbers the outputs return; they used to be visible
+  only in the counter's hover title, and the counter is the element that
+  shrinks away. `videoSizeLabel(probe)` (pure, `W × H` or `''`) is shown
+  in `.epsfs-size`, absolutely positioned in the preview's corner so it
+  changes no widget height and no width floor, and stays readable over the
+  overlay (a codec the browser cannot play still has a probed size).
+  `setProbe(state, probe)` is the ONE write of `state.probe` and sets the
+  badge with it, so a new path or a failed probe can never leave an old size
+  on screen. An opaque wired source has no probe, so no badge.
+  **A wired Load Video's `file` widget is watched (v0.110.26, adversarial
+  review of the badge).** The source tuple includes the upstream `file`
+  value, but nothing re-derived it when that widget changed with no wire
+  moving, so preview, counter and size described the old file while Run
+  used the new one. `resolveWiredVideo(node, fileWidgets)` now also hands back
+  every upstream Load Video `file` widget its nested walk read (for one with
+  no file yet, too; kept out of the answer and of `sourceKeyOf`), and
+  `fullResync` gives each to `watchUpstreamFile`: the
+  widget's `callback` is chained ONCE (`chainHook`, so Load Video's own
+  callback and its return value are untouched) and re-runs `fullResync` for
+  every Frame Saver registered on it. The source-key compare makes an
+  unchanged pick free; a watcher whose node is gone, or is no longer fed by
+  that widget, drops out at the next change
+  (`tests/test_frame_saver_wired_source_js.py`).
   All of it driven by
   `currentTime = frame/fps` against the PROBED fps/frame_count (the LNL /
   core / cprb split: preview approximate, run-time extraction authoritative).

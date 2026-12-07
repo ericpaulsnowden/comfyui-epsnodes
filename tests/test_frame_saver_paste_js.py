@@ -156,6 +156,22 @@ VERDICT_CASES = [
 #: checks event.target/document.activeElement against).
 TEXT_ENTRY_EXPECTED = [False, True, True, True, False, True, False]
 
+#: videoSizeLabel -- the size shown on the preview before anything is run
+#: (owner ask 2026-12-06: "right now you have to generate an image first to
+#: calculate the size"). Width x height as the probe reports them, the same
+#: numbers the node's width/height outputs carry; '' whenever it is not known.
+SIZE_LABEL_CASES = [
+    ({"width": 1920, "height": 1080, "fps": 24.0, "frame_count": 240, "duration": 10.0}, "1920 \u00d7 1080"),
+    ({"width": 720, "height": 1280}, "720 \u00d7 1280"),  # portrait: width first, as the outputs are ordered
+    (None, ""),  # no video, or a probe still in flight
+    ({}, ""),
+    ({"width": 1920}, ""),  # half a size is no size
+    ({"width": 0, "height": 1080}, ""),
+    ({"width": -4, "height": 4}, ""),
+    ({"width": 1920.5, "height": 1080}, ""),
+    ({"width": "wide", "height": "tall"}, ""),
+]
+
 PROBE_JS = """
 import * as fs from './extensions/comfyui-epsnodes/eps_image/frame_saver.js'
 
@@ -182,7 +198,8 @@ const out = {
     fs.isTextEntryElement({ tagName: 'CANVAS' }),
     fs.isTextEntryElement({ tagName: 'DIV', isContentEditable: true }),
     fs.isTextEntryElement({ tagName: 'DIV' })
-  ]
+  ],
+  sizeLabels: CASES.sizeProbes.map((probe) => fs.videoSizeLabel(probe))
 }
 
 process.stdout.write(JSON.stringify(out))
@@ -223,6 +240,7 @@ def paste_api(tmp_path_factory: pytest.TempPathFactory) -> dict:
         "extensions": [path for path, _ in EXTENSION_CASES],
         "absolutes": [path for path, _ in ABSOLUTE_CASES],
         "verdicts": [text for text, _, _ in VERDICT_CASES],
+        "sizeProbes": [probe for probe, _ in SIZE_LABEL_CASES],
     }
     probe = layout / "probe.mjs"
     probe.write_text(PROBE_JS % {"cases": json.dumps(cases)}, encoding="utf-8")
@@ -294,6 +312,23 @@ def test_module_still_exports_the_extension_entry_points(paste_api: dict) -> Non
         "hasAttach": True,
         "hasLoadedGraphNode": True,
     }
+
+
+def test_video_size_label(paste_api: dict) -> None:
+    assert paste_api["sizeLabels"] == [expected for _, expected in SIZE_LABEL_CASES]
+
+
+def test_the_size_badge_is_written_wherever_the_probe_changes(frame_saver_source: str) -> None:
+    """The badge shows what `state.probe` holds. One function writes both,
+    so a path change, a failed probe or a new video can never leave an old
+    size on screen."""
+    assert frame_saver_source.count("state.probe = ") == 1
+    body = frame_saver_source[frame_saver_source.index("function setProbe(state, probe) {") :]
+    body = body[: body.index("\n}\n")]
+    assert "state.probe = probe" in body
+    assert "state.sizeEl.textContent = videoSizeLabel(probe)" in body
+    assert frame_saver_source.count("setProbe(state, data)") == 1  # the probe answered
+    assert frame_saver_source.count("setProbe(state, null)") == 2  # the probe failed; the source changed
 
 
 # ------------------------------------------------------------- path cleanup
@@ -629,7 +664,7 @@ class TestWiredVideoInput:
 
     def test_full_resync_rederives_the_wire_first(self, frame_saver_source: str) -> None:
         body = _function_body(frame_saver_source, "fullResync(state)")
-        assert body.index("state.wired = resolveWiredVideo(state.node)") < body.index(
+        assert body.index("state.wired = resolveWiredVideo(state.node, state.wiredFileWidgets)") < body.index(
             "onPathChanged(state, state.pathWidget.value)"
         )
 
@@ -683,7 +718,7 @@ class TestV0681ResyncIsChangeGuarded:
     ) -> None:
         body = _function_body(frame_saver_source, "fullResync(state)")
         # wire first (unchanged), then the compare, then the reload path
-        assert body.index("state.wired = resolveWiredVideo(state.node)") < body.index(
+        assert body.index("state.wired = resolveWiredVideo(state.node, state.wiredFileWidgets)") < body.index(
             "sourceKeyOf(state, state.pathWidget.value) === state.sourceKey"
         )
         assert body.index("=== state.sourceKey") < body.index(
