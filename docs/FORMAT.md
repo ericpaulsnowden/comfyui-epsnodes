@@ -3320,6 +3320,19 @@ single-frame output (NOT a list); "close-enough preview, EXACT on output".
   `setProbe(state, probe)` is the ONE write of `state.probe` and sets the
   badge with it, so a new path or a failed probe can never leave an old size
   on screen. An opaque wired source has no probe, so no badge.
+  **A wired Load Video's `file` widget is watched (v0.110.26, adversarial
+  review of the badge).** The source tuple includes the upstream `file`
+  value, but nothing re-derived it when that widget changed with no wire
+  moving, so preview, counter and size described the old file while Run
+  used the new one. `resolveWiredVideo` now also returns the upstream
+  `fileWidget` (for a Load Video with no file yet, too; never part of
+  `sourceKeyOf`), and `fullResync` hands it to `watchUpstreamFile`: the
+  widget's `callback` is chained ONCE (`chainHook`, so Load Video's own
+  callback and its return value are untouched) and re-runs `fullResync` for
+  every Frame Saver registered on it. The source-key compare makes an
+  unchanged pick free; a watcher whose node is gone, or is no longer fed by
+  that widget, drops out at the next change
+  (`tests/test_frame_saver_wired_source_js.py`).
   All of it driven by
   `currentTime = frame/fps` against the PROBED fps/frame_count (the LNL /
   core / cprb split: preview approximate, run-time extraction authoritative).
