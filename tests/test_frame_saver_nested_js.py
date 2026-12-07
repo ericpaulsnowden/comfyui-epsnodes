@@ -198,7 +198,7 @@ class TestSourcePins:
         )
 
     def test_every_hop_goes_through_the_one_primitive(self, source: str) -> None:
-        body = _function_body(source, "resolveWiredVideo(node)")
+        body = _function_body(source, "resolveWiredVideo(node, fileWidgets = [])")
         assert "upstreamSources(root, { node }, slot)" in body  # the saver's own input
         assert "upstreamSources(root, source, 0)" in body  # each reroute hop
         hop = _function_body(source, "upstreamSources(root, item, slotIndex)")
@@ -208,7 +208,7 @@ class TestSourcePins:
         assert "if (root && isSubgraphNode(native)) return []" in hop
 
     def test_ambiguity_is_opaque_and_the_guard_is_kept(self, source: str) -> None:
-        body = _function_body(source, "resolveWiredVideo(node)")
+        body = _function_body(source, "resolveWiredVideo(node, fileWidgets = [])")
         assert "hops < 32" in body
         assert "'(reroute loop)'" in body
         assert "settleWiredAnswers(answers)" in body
@@ -218,7 +218,7 @@ class TestSourcePins:
     def test_the_promoted_widget_guard_reads_the_subgraph_input_id(self, source: str) -> None:
         assert "SUBGRAPH_INPUT_ID" in _function_body(source, "fileDrivenFromSubgraphInput(source)")
         assert "!fileDrivenFromSubgraphInput(source)" in _function_body(
-            source, "resolveWiredVideo(node)"
+            source, "resolveWiredVideo(node, fileWidgets = [])"
         )
 
     def test_the_sole_selected_check_compares_node_identity_in_the_viewed_graph(
