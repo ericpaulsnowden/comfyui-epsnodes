@@ -539,7 +539,7 @@ def probe(tmp_path_factory: pytest.TempPathFactory) -> dict:
     probe_file = layout / "probe.mjs"
     probe_file.write_text(PROBE_JS, encoding="utf-8")
     result = subprocess.run(
-        [NODE, str(probe_file)], capture_output=True, text=True, timeout=60, cwd=layout
+        [NODE, str(probe_file)], capture_output=True, encoding="utf-8", timeout=60, cwd=layout
     )
     assert result.returncode == 0, f"probe failed:\n{result.stderr}"
     return json.loads(result.stdout)
@@ -555,7 +555,7 @@ def source() -> str:
 
 def test_graph_js_parses() -> None:
     result = subprocess.run(
-        [NODE, "--check", str(GRAPH_JS)], capture_output=True, text=True, timeout=60
+        [NODE, "--check", str(GRAPH_JS)], capture_output=True, encoding="utf-8", timeout=60
     )
     assert result.returncode == 0, result.stderr
 

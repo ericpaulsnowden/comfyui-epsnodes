@@ -68,7 +68,7 @@ def run_probe(root: Path, probe_js: str, *, timeout: int = 60) -> dict:
     probe = root / "probe.mjs"
     probe.write_text(probe_js, encoding="utf-8")
     result = subprocess.run(
-        [NODE or "node", str(probe)], capture_output=True, text=True, timeout=timeout, cwd=root
+        [NODE or "node", str(probe)], capture_output=True, encoding="utf-8", timeout=timeout, cwd=root
     )
     assert result.returncode == 0, f"probe failed:\n{result.stderr}\n{result.stdout}"
     return json.loads(result.stdout.strip().splitlines()[-1])
