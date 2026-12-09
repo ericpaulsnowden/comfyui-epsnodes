@@ -273,9 +273,15 @@
  *     string verbatim, so the box always shows exactly what is sent.
  *   - An unwired row holding text that is not a number cannot be wired into a
  *     number socket (`holdsNonNumericText`, refused in `wireTypeVeto`).
- *   - A BLANK row (`0`) wired live into a text socket takes that input's
- *     current widget text (`targetTextValue`), so wiring alone never changes
- *     what the workflow does.
+ *   - A row still holding the blank `0`, wired live into a text socket, takes
+ *     that input's current widget text (`targetTextValue`), so wiring alone
+ *     never changes what the workflow does. Named or not: naming a row and
+ *     then wiring it is the usual order, and a typed `0` cannot be told from
+ *     an untouched row (`slotIsOccupied`'s documented trade-off).
+ *   - A wired row narrows its socket to ONE type, as it always has (INT or
+ *     FLOAT), so litegraph itself refuses a second wire of another type
+ *     before `wireTypeVeto` runs: a text row feeds STRING inputs or dropdowns,
+ *     not both.
  *   - ComfyUI does NOT check a wired dropdown value against the list (only
  *     literal widget values are validated), so `rowProblem` marks the box and
  *     says so when the text is not one of the wired dropdown's options.
@@ -665,6 +671,26 @@ export function valueFromTyping(text, jsonType) {
   if (n !== null) return n
   if (jsonType !== WILDCARD) return undefined
   return text.trim() === '' ? 0 : text
+}
+
+/**
+ * Which of `valueFromTyping`'s three rules a keystroke in a row follows --
+ * `TEXT_TYPE`, a number type, or the wildcard -- given the row's stored
+ * *entry* and the type its live links resolved to (*liveType*). The stored
+ * tag decides when it is concrete. Two rows have no concrete tag and still
+ * are not free: one wired into a number-only union such as `INT,FLOAT`
+ * (stored as `*` because it is neither one) stays a number row, and an
+ * UNTICKED row holding text stays a text row, so `007` is not turned into
+ * `7` before the tick plugs it back into its text input. Pure; exported for
+ * tests.
+ */
+export function typingTypeFor(entry, liveType) {
+  const stored = storedTypeOf(entry)
+  if (stored !== WILDCARD) return stored
+  const kinds = kindsOfType(liveType)
+  if (kinds.length === 1 && kinds[0] === 'number') return 'FLOAT'
+  if (entry?.enabled === false && typeof entry.value === 'string') return TEXT_TYPE
+  return WILDCARD
 }
 
 /** Whether *value* is text that does not read as a number (and is not
@@ -1717,7 +1743,9 @@ function buildRowEl(state, n) {
   })
   valueInput.addEventListener('input', () => {
     const entry = state.widget ? parseValues(state.widget.value)[slotName(n)] : undefined
-    const value = valueFromTyping(valueInput.value, storedTypeOf(entry))
+    const idx = outputIndexByName(state.node, slotName(n))
+    const liveType = resolveAdoptedType(collectSlotLinkTypes(state.node, idx)).type
+    const value = valueFromTyping(valueInput.value, typingTypeFor(entry, liveType))
     if (value === undefined) return // incomplete number -- wait for more keystrokes
     writeSlotField(state.node, n, { value })
     syncNode(state)

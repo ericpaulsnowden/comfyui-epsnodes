@@ -981,16 +981,19 @@ of it.
   input (a filename prefix, a prompt) or a dropdown (sampler, scheduler,
   checkpoint) and it becomes a text row, marked `TEXT`. What you type is sent
   exactly as typed.
-  - **Wiring a blank row changes nothing.** A blank row wired into a text input
-    or a dropdown takes over what that input already held, so the workflow runs
-    the same until you type something else.
+  - **Wiring a blank row changes nothing.** A row whose value is still `0`
+    (named or not), wired into a text input or a dropdown, takes over what
+    that input already held, so the workflow runs the same until you type
+    something else.
   - **A number is sent as text.** A row holding `30`, wired into a text input,
     sends `"30"`.
   - **You can type text before wiring.** Type `portrait` into an unwired row
     and it is kept as text. That row then refuses a number input (it has no
     number to send) and says so.
   - **A row is one kind.** A row that feeds a number input cannot also feed a
-    text input, or the other way round. Use another row.
+    text input, or the other way round. A wired row also settles on one type
+    of input, as number rows always have: several text inputs, or several
+    dropdowns, but not a mix of the two. Use another row.
   - **Dropdowns need an exact match.** ComfyUI does not check a value that
     arrives over a wire against the dropdown's list, so a typo only shows up as
     an error inside that node when you run. To catch it earlier, the box gets a
