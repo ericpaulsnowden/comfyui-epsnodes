@@ -202,15 +202,15 @@ class TestDegradePaths:
         assert result[0] == 0
         assert any(record.levelno == logging.WARNING for record in caplog.records)
 
-    def test_string_number_reads_as_zero_and_warns(
+    def test_text_on_a_number_row_reads_as_zero_and_warns(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
         node = EPSNumberController()
-        values = json.dumps({"num_1": {"name": "n", "value": "30", "type": "INT"}})
+        values = json.dumps({"num_1": {"name": "n", "value": "portrait", "type": "INT"}})
         with caplog.at_level(logging.WARNING, logger="eps_image"):
             result = node.get_numbers(values=values)
         assert result[0] == 0
-        assert any(record.levelno == logging.WARNING for record in caplog.records)
+        assert any("holds text" in record.getMessage() for record in caplog.records)
 
     def test_null_value_reads_as_zero_and_warns(self, caplog: pytest.LogCaptureFixture) -> None:
         node = EPSNumberController()
@@ -295,6 +295,75 @@ class TestReturnedTupleIsAlwaysMaxOutputsLong:
         node = EPSNumberController()
         result = node.get_numbers()
         assert result == (0,) * MAX_OUTPUTS
+
+
+# ------------------------------------------------------------- text rows
+
+
+class TestTextRows:
+    """Owner ask 2026-12-08: a row may hold text. A text row returns a real
+    `str`, exactly as stored."""
+
+    @pytest.mark.parametrize(
+        "stored", ["euler", "shot 07", "", " padded ", "30", "007", "line one\nline two", "é✓"]
+    )
+    def test_text_row_returns_the_stored_string_verbatim(self, stored: str) -> None:
+        result = EPSNumberController().get_numbers(values=_values(num_1=_row("t", stored, "STRING")))
+        assert result[0] == stored
+        assert isinstance(result[0], str)
+
+    @pytest.mark.parametrize(
+        ("number", "text"), [(30, "30"), (30.0, "30"), (7.5, "7.5"), (-2, "-2"), (0, "0")]
+    )
+    def test_number_under_a_text_tag_is_sent_as_its_text(self, number: float, text: str) -> None:
+        result = EPSNumberController().get_numbers(values=_values(num_1=_row("t", number, "STRING")))
+        assert result[0] == text
+        assert isinstance(result[0], str)
+
+    def test_huge_integer_under_a_text_tag_does_not_raise(self) -> None:
+        values = '{"num_1": {"name": "t", "value": 1' + "0" * 400 + ', "type": "STRING"}}'
+        assert EPSNumberController().get_numbers(values=values)[0] == "1" + "0" * 400
+
+    @pytest.mark.parametrize("broken", [None, True, [1], {"a": 1}])
+    def test_broken_text_row_reads_as_empty_text_and_warns(
+        self, broken: object, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with caplog.at_level(logging.WARNING, logger="eps_image"):
+            result = EPSNumberController().get_numbers(
+                values=_values(num_1=_row("t", broken, "STRING"))
+            )
+        assert result[0] == ""
+        assert any(record.levelno == logging.WARNING for record in caplog.records)
+
+    def test_untyped_row_holding_text_returns_the_text(self) -> None:
+        result = EPSNumberController().get_numbers(values=_values(num_1=_row("t", "portrait")))
+        assert result[0] == "portrait"
+
+    @pytest.mark.parametrize(
+        ("stored", "type_", "expected"),
+        [("30", "INT", 30), (" 7.5 ", "FLOAT", 7.5), ("2.5", "INT", 3), ("", "INT", 0), ("4", "FLOAT", 4.0)],
+    )
+    def test_text_that_is_a_number_on_a_number_row_is_read_as_that_number(
+        self, stored: str, type_: str, expected: float, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with caplog.at_level(logging.WARNING, logger="eps_image"):
+            result = EPSNumberController().get_numbers(values=_values(num_1=_row("n", stored, type_)))
+        assert result[0] == expected
+        assert type(result[0]) is (int if type_ == "INT" else float)
+        assert not caplog.records
+
+    def test_text_rows_and_number_rows_do_not_affect_each_other(self) -> None:
+        result = EPSNumberController().get_numbers(
+            values=_values(
+                num_1=_row("steps", 30, "INT"),
+                num_2=_row("sampler", "euler", "STRING"),
+                num_3=_row("cfg", 7.5, "FLOAT"),
+            )
+        )
+        assert result[:3] == (30, "euler", 7.5)
+
+    def test_old_name_is_a_search_alias(self) -> None:
+        assert "EPS Number Controller" in EPSNumberController.SEARCH_ALIASES
 
 
 # ------------------------------------------------------------- class shape

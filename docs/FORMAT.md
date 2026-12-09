@@ -612,7 +612,7 @@ itself holds no loose nodes:
 | --- | --- |
 | `EPSNodes/Images` | Image Grid, Save Image, Resolution, Frame Saver |
 | `EPSNodes/Prompts` | Prompt Notebook, Prompt Builder |
-| `EPSNodes/Controllers` | Number Controller, Universal State Controller (via `universal_controller.js`'s `NODE_CATEGORY`) |
+| `EPSNodes/Controllers` | Value Controller (`EPSNumberController`; "Number Controller" until v0.110.27), Universal State Controller (via `universal_controller.js`'s `NODE_CATEGORY`) |
 | `EPSNodes/Utilities` | Node Audit, Distributor, Bypass, Splat Placement, Run Multiplier |
 | `EPSNodes/LoRA` | LoRA Picker, Apply LoRA Set, LoRA Iterator, Lora Loader State Controller (via `controller.js`'s `NODE_CATEGORY`) |
 | `EPSNodes/Switchers` | Image/Model/CLIP/VAE (the `nodes_switcher.py` factory's `"CATEGORY"` key), Checkpoint Switcher |
@@ -5026,7 +5026,58 @@ switch were the user pressing Enter — the §7.9 "second-half" failure mode
 trip fired mid-teardown), not merely losing one. `onRemoved()` now just
 discards the local DOM/JS handle, exactly like `controller.js`'s own.
 
-## §6.17 `EPSNumberController` (display: "EPS Number Controller") — every number in one place
+## §6.17 `EPSNumberController` (display: "EPS Value Controller") — every hand-typed value in one place
+
+**Renamed and extended in v0.110.27 (owner ask 2026-12-08: "can we change the
+EPS Number controller to also accept strings").** The display name was "EPS
+Number Controller"; the class id, both file names (`nodes_number_controller.py`,
+`number_controller.js`), the `values` widget and the `num_N` socket names are
+FROZEN (§8) and unchanged, so every saved workflow opens as before. The old
+name is a `SEARCH_ALIASES` entry. Older sections of this document still say
+"Number Controller" where they describe history. Text rows, decided by the
+owner as multiple choice the same day:
+
+- **Wire contract.** A row's `value` is a JSON number OR a JSON string; `type`
+  is `"INT"`, `"FLOAT"`, `"STRING"` or `"*"`. `"STRING"` is written for a row
+  wired into a `STRING` socket AND for one wired into a dropdown (`COMBO`,
+  or the options array an older frontend used as the type): the backend only
+  needs "return a `str`". An older EPSNodes build reading a `"STRING"` row
+  treats the tag as unknown and the string value as broken data: that row
+  reads `0` with a warning.
+- **Backend.** `"STRING"` + string → the string verbatim. `"STRING"` + number
+  → its text, best effort (the frontend never writes this). `"INT"`/`"FLOAT"`
+  + string → the number it spells, else `0` and a warning. Untyped + string →
+  the string. A broken `"STRING"` row degrades to `""`, not `0`.
+- **Kinds.** INT and FLOAT are the `number` kind, STRING and COMBO the `text`
+  kind. A row is one kind: `wireTypeVeto` refuses a second wire of the other
+  kind (`wouldMixKinds`, read from the row's LIVE links).
+- **Typing** (`valueFromTyping`): a text row stores exactly what was typed; a
+  number row waits for a complete number (unchanged); an unwired row stores a
+  number when the text is one, `0` when emptied, the text itself otherwise.
+- **Conversion at adoption** (`valueForAdoptedType`, in `reconcileNode`): a
+  number becomes `String(number)` when the row adopts `STRING`; text that
+  reads as a number becomes that number when the row adopts INT/FLOAT. This
+  is the one place `reconcileNode` writes `value`; converting here is what
+  lets the backend send a text row's string verbatim, so the box always shows
+  what is sent. An unwired row holding text that is NOT a number is refused
+  by a number socket in `wireTypeVeto` (`holdsNonNumericText`).
+- **A blank row takes over the input's own text.** On the live connection
+  pass only (`reconcileNode(state, { liveConnect: true })`), a row holding the
+  blank `0` that was just wired into a text socket stores that input's current
+  widget value (`targetTextValue`), so wiring alone never changes what the
+  workflow does. Never on restore or on a Universal State Apply: there a
+  stored `0` becomes `"0"`.
+- **ComfyUI does not validate a wired dropdown value** (verified on core
+  v0.36.0: `validate_inputs` checks list membership only for literal widget
+  values, and `"*"` passes `validate_node_input` against anything). A wrong
+  value fails inside the consuming node at run time with that node's own
+  error. `rowProblem` is therefore the only early warning: the value box gets
+  `epsnc-row-value-bad`, a tooltip naming the input and some options, and one
+  toast per distinct problem on blur. The same marker reports text sitting on
+  a number row (reachable by a Universal State Apply or a hand edit), which
+  the backend sends as `0`.
+- **Layout.** The name box and the value box each take half of the row's free
+  width (owner ask 2026-12-08), and a text row's value is left-aligned.
 
 New in v0.88.0. Owner ask, verbatim: *"It could have any number of outputs.
 Each output would have a field attached to it where a user could type in a
