@@ -58,7 +58,7 @@ virtual nodes set theirs in a JS `NODE_CATEGORY` constant, which a search of `.p
 | `EPSBypass` | EPS Bypass | `eps_image/nodes_bypass.py` | Utilities | `eps_image/bypass.js` | §6.18 |
 | `EPSSplatPlacement` | EPS Splat Placement | `eps_image/nodes_splat_placement.py` | Utilities | none | §6.19 |
 | `EPSNodeAudit` | EPS Node Audit | `eps_audit/nodes_audit.py` | Utilities | none | §9 |
-| `EPSNumberController` | EPS Number Controller | `eps_image/nodes_number_controller.py` | Controllers | `eps_image/number_controller.js` | §6.17 |
+| `EPSNumberController` | EPS Value Controller (formerly EPS Number Controller) | `eps_image/nodes_number_controller.py` | Controllers | `eps_image/number_controller.js` | §6.17 |
 | `LoraLibrarySetController` | EPS Lora Loader State Controller | none (frontend only) | LoRA | `lora_library/controller.js` | §6.3 |
 | `EPSUniversalStateController` | EPS Universal State Controller | none (frontend only) | Controllers | `lora_library/universal_controller.js` | §6.16 |
 
