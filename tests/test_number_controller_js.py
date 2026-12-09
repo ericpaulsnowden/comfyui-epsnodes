@@ -394,6 +394,21 @@ COMBO_MISMATCH_CASES = [
     ("euler", [], True),
 ]
 
+#: (stored entry, live link type, expected typingTypeFor()).
+TYPING_TYPE_FOR_CASES = [
+    ({"type": "INT"}, "INT", "INT"),
+    ({"type": "STRING"}, "COMBO", "STRING"),
+    ({"type": "*"}, "*", "*"),
+    (None, "*", "*"),
+    # Wired into a number-only union: stored as `*`, still a number row.
+    ({"type": "*", "value": 1}, "INT,FLOAT", "FLOAT"),
+    ({"type": "*", "value": 1}, "INT,STRING", "*"),
+    # An unticked row holding text keeps storing text verbatim.
+    ({"type": "*", "value": "007", "enabled": False}, "*", "STRING"),
+    ({"type": "*", "value": 7, "enabled": False}, "*", "*"),
+    ({"type": "*", "value": "portrait"}, "*", "*"),
+]
+
 #: (stored entry, expected storedTypeOf()).
 STORED_TYPE_OF_CASES = [
     ({"type": "INT"}, "INT"),
@@ -521,6 +536,7 @@ out.pure.kindsOfType = %(kinds_inputs)s.map((v) => nc.kindsOfType(v))
 out.pure.wouldMixKinds = %(mix_inputs)s.map(([a, b]) => nc.wouldMixKinds(a, b))
 out.pure.comboMismatch = %(combo_inputs)s.map(([v, o]) => nc.comboMismatch(v, 'sampler_name', o))
 out.pure.comboMismatchText = nc.comboMismatch('eulr', 'sampler_name', ['a', 'b', 'c', 'd', 'e'])
+out.pure.typingTypeFor = %(typing_type_inputs)s.map(([e, t]) => nc.typingTypeFor(e, t))
 out.pure.storedTypeOf = %(stored_type_inputs)s.map((v) => nc.storedTypeOf(v))
 out.pure.mixRefusal = nc.mixRefusalMessage('INT', 'COMBO')
 out.pure.linkChecks = [%(link_cases)s].map((output) => nc.isOutputConnected(output))
@@ -1283,7 +1299,45 @@ const stored = (node, n = 1) => JSON.parse(node.widgets[0].value)['num_' + n]
   row.enabledInput.dispatch('change')
   result.pluggedOn = target.inputs[0].link !== null
   result.storedOn = { value: stored(node).value, type: stored(node).type }
+  // While unticked the row still holds text for a text input: digits typed
+  // now must not lose their leading zeros before the tick plugs it back.
+  row.enabledInput.checked = false
+  row.enabledInput.dispatch('change')
+  typeInto(row.valueInput, '0007')
+  row.valueInput.blur()
+  row.enabledInput.checked = true
+  row.enabledInput.dispatch('change')
+  result.digitsTypedWhileOff = { value: stored(node).value, type: stored(node).type }
   dom.textRowToggle = result
+}
+
+// --- Test U: a row wired into a number-only union input (`INT,FLOAT`) is
+// stored untyped, but it is still a number row: text is not accepted. ---
+{
+  const graph = makeFakeGraph()
+  const node = makeFakeNode('{}', 571)
+  graph.register(node)
+  const target = makeFakeTargetNode(572, 'value', 'INT,FLOAT', { value: 1 })
+  graph.register(target)
+  nc.attach(node)
+  await wire(node, 0, target)
+  const row = rowsOf(node)[0]
+  typeInto(row.valueInput, '12')
+  typeInto(row.valueInput, 'portrait')
+  dom.unionNumberRow = { stored: stored(node) }
+}
+
+// --- Test V: naming a row and then wiring it is the usual order -- a named
+// row still holding 0 takes the input's own text too. ---
+{
+  const graph = makeFakeGraph()
+  const node = makeFakeNode(JSON.stringify({ num_1: { name: 'prefix', value: 0, type: '*' } }), 581)
+  graph.register(node)
+  const target = makeFakeTargetNode(582, 'filename_prefix', 'STRING', { value: 'ComfyUI' })
+  graph.register(target)
+  nc.attach(node)
+  await wire(node, 0, target)
+  dom.namedBlankRow = { stored: stored(node) }
 }
 
 // --- Test S: a saved text row restores as it was (attach, then configure). ---
@@ -1383,6 +1437,7 @@ def number_controller_api(tmp_path_factory: pytest.TempPathFactory) -> dict:
             "kinds_inputs": json.dumps([v for v, _ in KINDS_OF_TYPE_CASES]),
             "mix_inputs": json.dumps([[a, b] for a, b, _ in WOULD_MIX_KINDS_CASES]),
             "combo_inputs": json.dumps([[v, o] for v, o, _ in COMBO_MISMATCH_CASES]),
+            "typing_type_inputs": json.dumps([[e, t] for e, t, _ in TYPING_TYPE_FOR_CASES]),
             "stored_type_inputs": json.dumps([v for v, _ in STORED_TYPE_OF_CASES]),
             "link_cases": ", ".join(js for _, js, _ in OUTPUT_LINK_CASES),
             "panel_content_inputs": json.dumps([n for n, _ in PANEL_CONTENT_HEIGHT_CASES]),
@@ -2071,7 +2126,7 @@ def test_value_input_skips_incomplete_numbers(source: str) -> None:
     """An unparseable value (empty, a bare '-', a trailing letter) must
     never overwrite the last complete committed number."""
     body = _function_body(source, "buildRowEl(state, n)")
-    assert "valueFromTyping(valueInput.value, storedTypeOf(entry))" in body
+    assert "valueFromTyping(valueInput.value, typingTypeFor(entry, liveType))" in body
     assert "if (value === undefined) return" in body
 
 
@@ -2450,3 +2505,24 @@ def test_text_on_a_number_row_is_reported_not_hidden(number_controller_api: dict
     assert result["stored"]["value"] == "portrait"
     assert "epsnc-row-value-bad" in result["cls"]
     assert "sends 0" in result["title"]
+
+
+def test_typing_type_for(number_controller_api: dict) -> None:
+    _check(number_controller_api, "typingTypeFor", TYPING_TYPE_FOR_CASES, "typingTypeFor")
+
+
+def test_digits_typed_into_an_unticked_text_row_keep_their_leading_zeros(
+    number_controller_api: dict,
+) -> None:
+    result = number_controller_api["dom"]["textRowToggle"]["digitsTypedWhileOff"]
+    assert result == {"value": "0007", "type": "STRING"}
+
+
+def test_row_on_a_number_only_union_input_refuses_text(number_controller_api: dict) -> None:
+    stored = number_controller_api["dom"]["unionNumberRow"]["stored"]
+    assert stored["value"] == 12, "text typed into a number row must not replace the last number"
+
+
+def test_named_row_still_at_zero_takes_the_inputs_text(number_controller_api: dict) -> None:
+    stored = number_controller_api["dom"]["namedBlankRow"]["stored"]
+    assert stored == {"name": "prefix", "value": "ComfyUI", "type": "STRING"}

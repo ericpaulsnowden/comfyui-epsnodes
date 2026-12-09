@@ -5054,6 +5054,13 @@ owner as multiple choice the same day:
 - **Typing** (`valueFromTyping`): a text row stores exactly what was typed; a
   number row waits for a complete number (unchanged); an unwired row stores a
   number when the text is one, `0` when emptied, the text itself otherwise.
+  `typingTypeFor` picks the rule: the stored tag when concrete, else NUMBER
+  for a row wired into a number-only union (`INT,FLOAT`, stored as `*`), and
+  TEXT for an unticked row holding text (so `007` survives until the tick).
+- **One socket type per wired row.** A wired output is narrowed to the
+  adopted type (`STRING` or `COMBO`, as `INT` or `FLOAT` before), so litegraph
+  refuses a second wire of another type before the veto hook runs. A text row
+  feeds text inputs OR dropdowns, not both.
 - **Conversion at adoption** (`valueForAdoptedType`, in `reconcileNode`): a
   number becomes `String(number)` when the row adopts `STRING`; text that
   reads as a number becomes that number when the row adopts INT/FLOAT. This
@@ -5063,7 +5070,7 @@ owner as multiple choice the same day:
   by a number socket in `wireTypeVeto` (`holdsNonNumericText`).
 - **A blank row takes over the input's own text.** On the live connection
   pass only (`reconcileNode(state, { liveConnect: true })`), a row holding the
-  blank `0` that was just wired into a text socket stores that input's current
+  blank `0` (named or not: name-then-wire is the usual order) that was just wired into a text socket stores that input's current
   widget value (`targetTextValue`), so wiring alone never changes what the
   workflow does. Never on restore or on a Universal State Apply: there a
   stored `0` becomes `"0"`.
