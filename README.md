@@ -61,7 +61,7 @@ Developing or running the tests: [docs/DEVELOPING.md](docs/DEVELOPING.md).
 | --- | --- |
 | **Images** | Image Grid, Save Image, Resolution, Frame Saver |
 | **Prompts** | Prompt Notebook, Prompt Builder |
-| **Controllers** | Number Controller, Universal State Controller |
+| **Controllers** | Value Controller (formerly Number Controller), Universal State Controller |
 | **Utilities** | Node Audit, Distributor, Bypass, Splat Placement, Run Multiplier |
 | **LoRA** | LoRA Picker, Apply LoRA Set, LoRA Iterator, Lora Loader State Controller |
 | **Switchers** | Image, Model, CLIP, VAE, Latent, and Checkpoint Switchers |
@@ -95,7 +95,7 @@ section further down; this is the map.
 | [**EPS Bypass**](#eps-bypass-shipped) | Plug anything into it — audio, an image, a model, a mask — and switch it off: whatever it feeds then behaves exactly as if nothing were connected, and the wire comes back when you switch it on. For inputs that are optional (a video node's audio, an optional mask); if what it feeds needs that input, the switch refuses and names the node. The Universal State Controller can save and recall the on/off state. *(v0.99.0)* | Nothing — drag-and-drop with core nodes. |
 | [**EPS Splat Placement**](#eps-splat-placement-shipped) | Makes core **Render Splat** draw a gaussian splat exactly as the 3D viewer (Save Splat, Preview Splat, Load 3D) shows it, by moving, rotating and scaling the splat the way the viewer did. Without it, a splat you fitted to the viewer renders as a dot. *(v0.100.0)* | Core's Get Splat and Render Splat, plus the viewer node's `model_3d_info` and `camera_info`. |
 | [**EPS Node Audit**](#eps-node-audit-shipped) | A plain-language look at what your other installed node packs can reach: their web routes, where they've called out to, and a scan of their code for a few patterns worth knowing about — green/yellow/red per pack, with a verbose toggle for the technical detail. | Nothing — reads whatever else is installed. |
-| [**EPS Number Controller**](#eps-number-controller-shipped) | Every number a workflow uses, kept in one place: named rows, each a plain number box. Wire one into a socket and it quietly becomes the right kind of number for it — whole or decimal. Untick a row and whatever it was plugged into goes back to its own value. The Universal State Controller can save and recall the whole set, including which rows are switched on. | Nothing — drag-and-drop with core nodes. |
+| [**EPS Value Controller**](#eps-value-controller-shipped) | Formerly EPS Number Controller. Every hand-typed value a workflow uses, kept in one place: named rows, each a plain box. Wire one into a socket and it quietly becomes the right kind of value for it — a whole number, a decimal or text (dropdowns included). Untick a row and whatever it was plugged into goes back to its own value. The Universal State Controller can save and recall the whole set, including which rows are switched on. | Nothing — drag-and-drop with core nodes. |
 | [**EPS Checkpoint Switcher**](#eps-checkpoint-switcher-shipped) | Tick several checkpoint files in a list; one queue runs the workflow once per ticked checkpoint, with each run's model, CLIP, and VAE kept together and a label for save paths. | Your checkpoint files — drag-and-drop with core nodes. |
 | [**EPS Resolution**](#eps-resolution-shipped) | Image-first resize + size in one node: target size (with a drag pad), four resize modes, and the original image + both sets of dimensions passed through. Named size presets are shared across your machines — tick several and one Run resizes once per preset. Wire in extra images and they all come out at the same target size in one Run — or set `scale_multiplier` and each comes out at its own size × that factor. | Nothing — drag-and-drop with core nodes. |
 | [**EPS Image Grid**](#eps-image-grid-shipped) | Collects images across separate Runs into a buffer that survives restarts, shows them as a thumbnail grid, and fans the whole set out on demand. Add whole batches at once — a multiselect picker, a folder importer, or one big drag. | Nothing — drag-and-drop with core nodes. |
@@ -108,7 +108,7 @@ section further down; this is the map.
 > workflow in [examples/](examples/) is annotated on the canvas and ready
 > to load — eleven example workflows between them cover sixteen of the
 > twenty-three nodes, some sharing a graph. The LoRA Picker, Universal State
-> Controller, Number Controller, Bypass, Splat Placement and Node Audit have
+> Controller, Value Controller, Bypass, Splat Placement and Node Audit have
 > no example yet. Some examples just want a Run; the LoRA ones need a real
 > checkpoint and a saved LoRA state to actually generate (Apply LoRA Set and
 > LoRA Iterator are in `eps-test-cross-sweep.json` and
@@ -962,15 +962,47 @@ patterns worth knowing about.
   the call didn't come from any installed pack's code.
 - Observe-only: it never blocks, patches or changes any pack.
 
-## EPS Number Controller (shipped)
+<a id="eps-number-controller-shipped"></a>
 
-`EPSNodes → EPS Number Controller`: **every number your workflow uses, kept in
-one place.** Instead of hunting across a big graph for the steps here, the CFG
-there and the denoise somewhere else, you keep them as named rows on one node
-and wire each one to where it belongs. The Universal State Controller can then
-save and recall the whole set at once — which is the point of it.
+## EPS Value Controller (shipped)
 
-- **A row is a name and a number.** Type a name (`steps`, `cfg`, `upscale`) so
+`EPSNodes → EPS Value Controller`: **every hand-typed value your workflow
+uses, kept in one place.** Instead of hunting across a big graph for the steps
+here, the CFG there and the sampler somewhere else, you keep them as named rows
+on one node and wire each one to where it belongs. The Universal State
+Controller can then save and recall the whole set at once — which is the point
+of it.
+
+> **Renamed in v0.110.27.** This node was **EPS Number Controller** until it
+> learned to hold text. Nothing else changed: saved workflows open as before,
+> and searching the node menu for "Number Controller" still finds it.
+
+- **Rows hold text as well as numbers (v0.110.27).** Wire a row into a text
+  input (a filename prefix, a prompt) or a dropdown (sampler, scheduler,
+  checkpoint) and it becomes a text row, marked `TEXT`. What you type is sent
+  exactly as typed.
+  - **Wiring a blank row changes nothing.** A blank row wired into a text input
+    or a dropdown takes over what that input already held, so the workflow runs
+    the same until you type something else.
+  - **A number is sent as text.** A row holding `30`, wired into a text input,
+    sends `"30"`.
+  - **You can type text before wiring.** Type `portrait` into an unwired row
+    and it is kept as text. That row then refuses a number input (it has no
+    number to send) and says so.
+  - **A row is one kind.** A row that feeds a number input cannot also feed a
+    text input, or the other way round. Use another row.
+  - **Dropdowns need an exact match.** ComfyUI does not check a value that
+    arrives over a wire against the dropdown's list, so a typo only shows up as
+    an error inside that node when you run. To catch it earlier, the box gets a
+    red edge, its tooltip lists some of the valid options, and a warning pops
+    up once when you leave the box.
+  - **One line.** The box is a single line; long text scrolls sideways. Long
+    prompts belong in the Prompt Notebook.
+
+- **The name and the value share the row equally.** Each takes half of the
+  width, and both grow as you widen the node.
+
+- **A row is a name and a value.** Type a name (`steps`, `cfg`, `upscale`) so
   the wires are readable and so saved states match up across your PC, Mac and
   the Linux box by name rather than by position. There is always one blank row
   waiting at the bottom, and the node grows as you fill it, up to sixteen.
@@ -990,13 +1022,13 @@ save and recall the whole set at once — which is the point of it.
   before this stamp existed keeps working: the first node to open it takes
   the memory over and stamps it.
 
-- **A socket becomes the right kind of number by itself.** Rows start untyped.
+- **A socket becomes the right kind of value by itself.** Rows start untyped.
   Plug one into `steps` and it sends a whole number; plug another into `cfg`
   and that one sends a decimal — each row decides for itself. If you typed
   `2.5` into a row and then wire it somewhere that only takes whole numbers, it
   rounds to `3` the way school arithmetic says it should, and the box updates
-  so it shows you what it is actually sending. Wires to things that aren't
-  numbers — a model, an image — are simply refused.
+  so it shows you what it is actually sending. Wires to things that are
+  neither numbers nor text — a model, an image — are simply refused.
 
 - **Untick a row to hand control back.** The checkbox switches a row off, which
   unplugs its wire, and **whatever it was connected to goes back to using its
@@ -1383,7 +1415,7 @@ times to gather images, then send the whole set through a workflow at once.
   downstream at all: every node past the grid is skipped, silently, no
   error. The node's three output wires (image/width/height) draw DIM while
   this mode is active — a visual cue that everything past them is paused,
-  the same idea as unticking a row on the EPS Number Controller, but
+  the same idea as unticking a row on the EPS Value Controller, but
   without actually unplugging anything (an image input can't fall back to
   a typed-in value the way a number can). Switch back to Collect or Emit
   and the wires return to normal and downstream runs again.

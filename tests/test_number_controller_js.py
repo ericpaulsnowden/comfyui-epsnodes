@@ -103,8 +103,11 @@ SLOT_CARRIES_CONTENT_CASES = [
     ({"value": -3}, True),
     ({"value": 0}, False),
     ({"name": "", "value": 0}, False),
-    ({"value": "5"}, False),  # a JSON string, not a number -- never content
+    ({"value": "5"}, True),  # text is content since text rows (2026-12-08)
+    ({"value": "portrait"}, True),
+    ({"value": ""}, False),  # ...but empty text is the blank row
     ({"value": None}, False),
+    ({"value": True}, False),
     ("not an object", False),
     # The checkbox feature (owner ask): an explicitly disabled row is
     # meaningful state on its own -- it carries remembered links to restore
@@ -183,6 +186,8 @@ SLOT_IS_OCCUPIED_CASES = [
     ({"name": "   "}, False),
     ({"value": 5}, True),
     ({"value": 0}, False),
+    ({"value": "euler"}, True),
+    ({"value": ""}, False),
     ({"enabled": False}, False),
     ({"name": "", "value": 0, "enabled": False}, False),
     ({"name": "steps", "enabled": False}, True),
@@ -244,6 +249,11 @@ DISPLAY_VALUE_CASES = [
     ((30, "INT"), 30),
     ((None, "FLOAT"), 0),
     (("nan-ish", "INT"), 0),
+    # Text is shown exactly as stored, whatever the row's type says.
+    (("euler", "STRING"), "euler"),
+    (("2.5", "STRING"), "2.5"),
+    (("portrait", "*"), "portrait"),
+    (("portrait", "INT"), "portrait"),
 ]
 
 #: (type, expected isAllowedType()). Only INT/FLOAT are concrete-allowed;
@@ -256,10 +266,13 @@ IS_ALLOWED_TYPE_CASES = [
     ("INT", True),
     ("float", True),  # case-insensitive
     ("INT,STRING", True),  # comma-union: one allowed member is enough
-    ("STRING", False),
+    ("INT,IMAGE", True),
+    ("STRING", True),  # text rows (2026-12-08)
+    ("COMBO", True),  # a dropdown input
+    (["euler", "heun"], True),  # an older frontend's dropdown type: its options
     ("IMAGE", False),
     ("MODEL", False),
-    ("COMBO", False),
+    ("BOOLEAN", False),
 ]
 
 #: (candidates, expected {type, mixed}). One slot's own links only -- the
@@ -281,7 +294,10 @@ JSON_TYPE_FOR_CASES = [
     ("*", "*"),
     (None, "*"),
     ("int", "INT"),  # uppercased
-    ("STRING", "*"),  # foreign type, defended against
+    ("STRING", "STRING"),
+    ("COMBO", "STRING"),  # a dropdown carries a string: one tag for both
+    (["euler", "heun"], "STRING"),
+    ("IMAGE", "*"),  # foreign type, defended against
 ]
 
 #: (jsonType, expected typeBadgeFor()).
@@ -289,7 +305,104 @@ TYPE_BADGE_FOR_CASES = [
     ("INT", "INT"),
     ("FLOAT", "FLOAT"),
     ("*", "any"),
-    ("STRING", "any"),
+    ("STRING", "TEXT"),
+    ("IMAGE", "any"),
+]
+
+#: (text typed, the row's type, expected valueFromTyping()). None = "do not
+#: commit yet" (JS undefined).
+VALUE_FROM_TYPING_CASES = [
+    # A text row stores exactly what was typed.
+    ("euler", "STRING", "euler"),
+    ("30", "STRING", "30"),
+    ("", "STRING", ""),
+    (" a ", "STRING", " a "),
+    # A number row waits for a complete number, as it always has.
+    ("30", "INT", 30),
+    ("7.5", "FLOAT", 7.5),
+    ("-", "INT", None),
+    ("", "FLOAT", None),
+    ("abc", "INT", None),
+    # An unwired row: a number when it is one, the blank row when emptied,
+    # the text itself otherwise.
+    ("30", "*", 30),
+    (" 7.5 ", "*", 7.5),
+    ("", "*", 0),
+    ("   ", "*", 0),
+    ("portrait", "*", "portrait"),
+    ("-", "*", "-"),
+    ("12abc", "*", "12abc"),
+]
+
+#: (stored value, adopted type, expected valueForAdoptedType()).
+VALUE_FOR_ADOPTED_TYPE_CASES = [
+    (30, "STRING", "30"),
+    (7.5, "STRING", "7.5"),
+    (-0.25, "STRING", "-0.25"),
+    ("euler", "STRING", "euler"),
+    ("30", "INT", 30),
+    (" 7.5 ", "FLOAT", 7.5),
+    ("", "INT", 0),
+    ("portrait", "INT", "portrait"),  # not a number: left for rowProblem to report
+    (2.5, "INT", 2.5),  # the stored number is never rounded, only the display
+    ("30", "*", "30"),  # unwired: nothing to convert to
+    (30, "*", 30),
+]
+
+#: (value, expected holdsNonNumericText()).
+HOLDS_NON_NUMERIC_TEXT_CASES = [
+    ("portrait", True),
+    ("12abc", True),
+    ("30", False),
+    (" 7.5 ", False),
+    ("", False),
+    ("  ", False),
+    (30, False),
+    (None, False),
+]
+
+#: (type, expected kindsOfType()).
+KINDS_OF_TYPE_CASES = [
+    ("INT", ["number"]),
+    ("float", ["number"]),
+    ("STRING", ["text"]),
+    ("COMBO", ["text"]),
+    (["euler", "heun"], ["text"]),
+    ("INT,STRING", ["number", "text"]),
+    ("IMAGE", []),
+    ("*", []),
+    (None, []),
+]
+
+#: (carried type, incoming type, expected wouldMixKinds()).
+WOULD_MIX_KINDS_CASES = [
+    ("INT", "FLOAT", False),
+    ("STRING", "COMBO", False),
+    ("INT", "STRING", True),
+    ("COMBO", "FLOAT", True),
+    ("*", "STRING", False),  # an unwired row has no kind yet
+    ("INT", "INT,STRING", False),  # the socket accepts the row's kind
+    ("INT", "IMAGE", False),  # not ours to refuse: isAllowedType does
+]
+
+#: (value, options, whether comboMismatch() reports a problem).
+COMBO_MISMATCH_CASES = [
+    ("euler", ["euler", "heun"], False),
+    ("eulr", ["euler", "heun"], True),
+    ("euler ", ["euler", "heun"], True),  # a trailing space is a different value
+    ("euler", None, False),  # no list to check against
+    ("euler", [], True),
+]
+
+#: (stored entry, expected storedTypeOf()).
+STORED_TYPE_OF_CASES = [
+    ({"type": "INT"}, "INT"),
+    ({"type": "FLOAT"}, "FLOAT"),
+    ({"type": "STRING"}, "STRING"),
+    ({"type": "COMBO"}, "*"),  # never written by this file
+    ({"type": "BOOLEAN"}, "*"),
+    ({}, "*"),
+    (None, "*"),
 ]
 
 #: (label, JS expression building the `output`, expected isOutputConnected()).
@@ -400,6 +513,16 @@ out.pure.isAllowed = %(is_allowed_inputs)s.map((v) => nc.isAllowedType(v))
 out.pure.resolveAdopted = %(resolve_adopted_inputs)s.map((v) => nc.resolveAdoptedType(v))
 out.pure.jsonTypeFor = %(json_type_inputs)s.map((v) => nc.jsonTypeFor(v))
 out.pure.typeBadgeFor = %(type_badge_inputs)s.map((v) => nc.typeBadgeFor(v))
+const orNull = (v) => (v === undefined ? null : v)
+out.pure.valueFromTyping = %(value_from_typing_inputs)s.map(([t, j]) => orNull(nc.valueFromTyping(t, j)))
+out.pure.valueForAdoptedType = %(value_for_adopted_inputs)s.map(([v, j]) => nc.valueForAdoptedType(v, j))
+out.pure.holdsNonNumericText = %(non_numeric_inputs)s.map((v) => nc.holdsNonNumericText(v))
+out.pure.kindsOfType = %(kinds_inputs)s.map((v) => nc.kindsOfType(v))
+out.pure.wouldMixKinds = %(mix_inputs)s.map(([a, b]) => nc.wouldMixKinds(a, b))
+out.pure.comboMismatch = %(combo_inputs)s.map(([v, o]) => nc.comboMismatch(v, 'sampler_name', o))
+out.pure.comboMismatchText = nc.comboMismatch('eulr', 'sampler_name', ['a', 'b', 'c', 'd', 'e'])
+out.pure.storedTypeOf = %(stored_type_inputs)s.map((v) => nc.storedTypeOf(v))
+out.pure.mixRefusal = nc.mixRefusalMessage('INT', 'COMBO')
 out.pure.linkChecks = [%(link_cases)s].map((output) => nc.isOutputConnected(output))
 
 out.pure.panelContentHeight = %(panel_content_inputs)s.map((n) => nc.panelContentHeight(n))
@@ -513,10 +636,11 @@ function makeFakeGraph() {
 /** A bare-bones downstream node (an INT input, the common case) -- just
  * enough surface for collectSlotLinkTypes/collectOutputTargets/
  * reconnectRememberedTargets to do their real work against. */
-function makeFakeTargetNode(id, inputName, inputType) {
+function makeFakeTargetNode(id, inputName, inputType, widget) {
   const node = {
     id,
-    inputs: [{ name: inputName, type: inputType, link: null }],
+    inputs: [{ name: inputName, type: inputType, link: null, ...(widget ? { widget: { name: inputName } } : {}) }],
+    widgets: widget ? [{ name: inputName, ...widget }] : [],
     disconnectInput(slot) {
       const input = this.inputs[slot]
       if (!input || input.link == null) return
@@ -588,6 +712,8 @@ function makeFakeNode(valuesJson, id) {
       const output = this.outputs[slot]
       const input = targetNode.inputs[targetSlot]
       if (!output || !input) return null
+      // litegraph's connectSlots: the source node's onConnectOutput may veto.
+      if (this.onConnectOutput?.(slot, input.type, input, targetNode, targetSlot) === false) return null
       const linkId = nextFakeLinkId++
       const link = {
         id: linkId,
@@ -668,8 +794,14 @@ const dom = out.dom
 // attach() stamps on the node -- invoked directly here since the pub/sub
 // wiring itself is a one-line stub in this harness, not the thing under test). ---
 {
-  const node = makeFakeNode(JSON.stringify({ num_1: { name: 'steps', value: 30, type: '*' } }))
+  const graph = makeFakeGraph()
+  const node = makeFakeNode(JSON.stringify({ num_1: { name: 'steps', value: 30, type: '*' } }), 51)
+  graph.register(node)
+  const target = makeFakeTargetNode(52, 'steps', 'INT')
+  graph.register(target)
   nc.attach(node)
+  node.connect(0, target, 0) // a NUMBER row: wired into an INT input
+  node.__epsNcReload()
   const rows = rowsOf(node)
   const valueInput = rows[0].valueInput
 
@@ -685,7 +817,7 @@ const dom = out.dom
   // Now an EXTERNAL write lands on the SAME widget -- Apply from the
   // Universal State Controller, indistinguishable here from a direct widget
   // write -- while the user's cursor is still sitting in that same box.
-  node.widgets[0].value = JSON.stringify({ num_1: { name: 'steps', value: 42, type: '*' } })
+  node.widgets[0].value = JSON.stringify({ num_1: { name: 'steps', value: 42, type: 'INT' } })
   node.__epsNcReload()
 
   dom.midEditValueAfterExternalWrite = valueInput.value // must STILL be '-'
@@ -1002,6 +1134,188 @@ const dom = out.dom
   }
 }
 
+// ---------------------------------------------------------------------------
+// Text rows (owner ask 2026-12-08) -- Tests N-T. Each drives the REAL
+// attach() + the real connection hook against targets that have a widget.
+// ---------------------------------------------------------------------------
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+async function wire(node, slot, target) {
+  const link = node.connect(slot, target, 0)
+  if (link) {
+    node.onConnectionsChange('output', slot, true, link, node.outputs[slot])
+    await settle()
+  }
+  return link
+}
+function typeInto(input, text) {
+  fakeDocument.activeElement = input
+  input.value = text
+  input.dispatch('input')
+}
+const stored = (node, n = 1) => JSON.parse(node.widgets[0].value)['num_' + n]
+
+// --- Test N: a blank row wired into a text input takes that input's own
+// text; typing then stores exactly what was typed. ---
+{
+  const graph = makeFakeGraph()
+  const node = makeFakeNode('{}', 501)
+  graph.register(node)
+  const target = makeFakeTargetNode(502, 'filename_prefix', 'STRING', { value: 'ComfyUI' })
+  graph.register(target)
+  nc.attach(node)
+  await wire(node, 0, target)
+  const row = rowsOf(node)[0]
+  const result = {
+    storedAfterWire: stored(node),
+    boxAfterWire: row.valueInput.value,
+    badge: row.typeEl.textContent,
+    rowClass: row.el.className,
+    inputmode: row.valueInput.getAttribute('inputmode'),
+    outputType: node.outputs[0].type
+  }
+  typeInto(row.valueInput, 'shot 07')
+  result.storedAfterTyping = stored(node)
+  typeInto(row.valueInput, '')
+  result.storedAfterEmptying = stored(node)
+  typeInto(row.valueInput, '30')
+  result.storedAfterDigits = stored(node)
+  dom.textRow = result
+}
+
+// --- Test O: a row already holding a number, wired into a text input, sends
+// that number as text. ---
+{
+  const graph = makeFakeGraph()
+  const node = makeFakeNode(JSON.stringify({ num_1: { name: 'n', value: 7.5, type: '*' } }), 511)
+  graph.register(node)
+  const target = makeFakeTargetNode(512, 'text', 'STRING', { value: 'old prompt' })
+  graph.register(target)
+  nc.attach(node)
+  await wire(node, 0, target)
+  dom.numberIntoText = { stored: stored(node), box: rowsOf(node)[0].valueInput.value }
+}
+
+// --- Test P: an unwired row keeps typed text; text that is not a number is
+// refused by a number input and accepted by a text input; text that IS a
+// number converts when it reaches a number input. ---
+{
+  const graph = makeFakeGraph()
+  const node = makeFakeNode('{}', 521)
+  graph.register(node)
+  const steps = makeFakeTargetNode(522, 'steps', 'INT', { value: 20 })
+  const prefix = makeFakeTargetNode(523, 'filename_prefix', 'STRING', { value: 'ComfyUI' })
+  graph.register(steps)
+  graph.register(prefix)
+  nc.attach(node)
+  const row = () => rowsOf(node)[0]
+  typeInto(row().valueInput, 'portrait')
+  const result = { storedUnwired: stored(node), rowClassUnwired: row().el.className }
+  result.intoNumberRefused = (await wire(node, 0, steps)) === null
+  result.stepsStillUnwired = steps.inputs[0].link === null
+  result.intoTextAccepted = (await wire(node, 0, prefix)) !== null
+  result.storedAfterText = stored(node) // keeps 'portrait', does NOT take 'ComfyUI'
+  // One row, one kind: now it feeds text, a number input is refused.
+  result.mixRefused = (await wire(node, 0, steps)) === null
+
+  const node2 = makeFakeNode(JSON.stringify({ num_1: { name: '', value: '30', type: '*' } }), 524)
+  graph.register(node2)
+  nc.attach(node2)
+  result.numericTextAccepted = (await wire(node2, 0, steps)) !== null
+  result.numericTextStored = stored(node2)
+  dom.unwiredText = result
+}
+
+// --- Test Q: a dropdown. The row takes the dropdown's current choice; a
+// value that is not in its list is marked, explained, and said once. ---
+{
+  const toasts = []
+  const { app } = await import('./scripts/app.js')
+  app.extensionManager = { toast: { add: (t) => toasts.push(t) } }
+  const graph = makeFakeGraph()
+  const node = makeFakeNode('{}', 531)
+  graph.register(node)
+  const sampler = makeFakeTargetNode(532, 'sampler_name', 'COMBO', {
+    value: 'euler',
+    options: { values: ['euler', 'heun', 'dpmpp_2m'] }
+  })
+  graph.register(sampler)
+  nc.attach(node)
+  await wire(node, 0, sampler)
+  const row = rowsOf(node)[0]
+  const result = {
+    storedAfterWire: stored(node),
+    badge: row.typeEl.textContent,
+    classOk: row.valueInput.className,
+    titleOk: row.valueInput.title
+  }
+  typeInto(row.valueInput, 'eulr')
+  result.storedBad = stored(node)
+  result.classBad = row.valueInput.className
+  result.titleBad = row.valueInput.title
+  row.valueInput.blur()
+  row.valueInput.blur() // the same problem is not said twice
+  result.toastsAfterBad = toasts.map((t) => t.detail)
+  typeInto(row.valueInput, 'heun')
+  row.valueInput.blur()
+  result.classFixed = row.valueInput.className
+  result.toastCountAfterFix = toasts.length
+  app.extensionManager = undefined
+  dom.dropdown = result
+}
+
+// --- Test R: untick and tick a text row -- the text and the wire come back. ---
+{
+  const graph = makeFakeGraph()
+  const node = makeFakeNode('{}', 541)
+  graph.register(node)
+  const target = makeFakeTargetNode(542, 'filename_prefix', 'STRING', { value: 'ComfyUI' })
+  graph.register(target)
+  nc.attach(node)
+  await wire(node, 0, target)
+  const row = rowsOf(node)[0]
+  typeInto(row.valueInput, 'shot')
+  row.valueInput.blur()
+  row.enabledInput.checked = false
+  row.enabledInput.dispatch('change')
+  const result = { unpluggedOff: target.inputs[0].link === null, storedOff: stored(node).value, typeOff: stored(node).type }
+  row.enabledInput.checked = true
+  row.enabledInput.dispatch('change')
+  result.pluggedOn = target.inputs[0].link !== null
+  result.storedOn = { value: stored(node).value, type: stored(node).type }
+  dom.textRowToggle = result
+}
+
+// --- Test S: a saved text row restores as it was (attach, then configure). ---
+{
+  const graph = makeFakeGraph()
+  const node = makeFakeNode('{}', 551)
+  graph.register(node)
+  const target = makeFakeTargetNode(552, 'filename_prefix', 'STRING', { value: 'ComfyUI' })
+  graph.register(target)
+  nc.attach(node)
+  node.connect(0, target, 0)
+  node.widgets[0].value = JSON.stringify({ num_1: { name: 'prefix', value: '0', type: 'STRING' } })
+  node.onConfigure({ id: 551 })
+  dom.textRowRestore = { stored: stored(node), box: rowsOf(node)[0].valueInput.value }
+}
+
+// --- Test T: a Universal State writes text onto a row wired to a number
+// input: nothing is converted silently, and the box says what will happen. ---
+{
+  const graph = makeFakeGraph()
+  const node = makeFakeNode('{}', 561)
+  graph.register(node)
+  const target = makeFakeTargetNode(562, 'steps', 'INT', { value: 20 })
+  graph.register(target)
+  nc.attach(node)
+  await wire(node, 0, target)
+  node.widgets[0].value = JSON.stringify({ num_1: { name: '', value: 'portrait', type: 'INT' } })
+  node.__epsNcReload()
+  const row = rowsOf(node)[0]
+  dom.textOnNumberRow = { stored: stored(node), cls: row.valueInput.className, title: row.valueInput.title }
+}
+
 process.stdout.write(JSON.stringify(out))
 """
 
@@ -1061,6 +1375,15 @@ def number_controller_api(tmp_path_factory: pytest.TempPathFactory) -> dict:
             "resolve_adopted_inputs": json.dumps([v for v, _ in RESOLVE_ADOPTED_TYPE_CASES]),
             "json_type_inputs": json.dumps([v for v, _ in JSON_TYPE_FOR_CASES]),
             "type_badge_inputs": json.dumps([v for v, _ in TYPE_BADGE_FOR_CASES]),
+            "value_from_typing_inputs": json.dumps([[t, j] for t, j, _ in VALUE_FROM_TYPING_CASES]),
+            "value_for_adopted_inputs": json.dumps(
+                [[v, j] for v, j, _ in VALUE_FOR_ADOPTED_TYPE_CASES]
+            ),
+            "non_numeric_inputs": json.dumps([v for v, _ in HOLDS_NON_NUMERIC_TEXT_CASES]),
+            "kinds_inputs": json.dumps([v for v, _ in KINDS_OF_TYPE_CASES]),
+            "mix_inputs": json.dumps([[a, b] for a, b, _ in WOULD_MIX_KINDS_CASES]),
+            "combo_inputs": json.dumps([[v, o] for v, o, _ in COMBO_MISMATCH_CASES]),
+            "stored_type_inputs": json.dumps([v for v, _ in STORED_TYPE_OF_CASES]),
             "link_cases": ", ".join(js for _, js, _ in OUTPUT_LINK_CASES),
             "panel_content_inputs": json.dumps([n for n, _ in PANEL_CONTENT_HEIGHT_CASES]),
             "panel_height_inputs": json.dumps([[n, m] for n, m in PANEL_HEIGHT_FOR_MARGIN_CASES]),
@@ -1124,7 +1447,7 @@ def test_constants(number_controller_api: dict) -> None:
     assert constants["maxSlots"] == 16
     assert constants["minSlots"] == 1
     assert constants["wildcard"] == "*"
-    assert constants["allowedTypes"] == ["INT", "FLOAT"]
+    assert constants["allowedTypes"] == ["INT", "FLOAT", "STRING", "COMBO"]
     assert constants["minNodeWidth"] >= 150
 
 
@@ -1198,7 +1521,7 @@ def test_the_two_predicates_are_deliberately_different(source: str) -> None:
         "conflation that grew a new row on every click"
     )
     carries = _function_body(source, "slotCarriesContent(entry)")
-    assert "if (entry.enabled === false) return true" in carries, (
+    assert "entry.enabled === false" in carries, (
         "slotCarriesContent must still fold in the off-flag so a disabled "
         "row's state survives a reload"
     )
@@ -1394,7 +1717,7 @@ def test_rebuild_then_repaint_preserves_a_mid_edit_field(number_controller_api: 
     dom = number_controller_api["dom"]
     assert dom["midEditUncommittedValueAfterOwnInput"] == "-"
     assert json.loads(dom["midEditWidgetAfterOwnInput"]) == {
-        "num_1": {"name": "steps", "value": 30, "type": "*"}
+        "num_1": {"name": "steps", "value": 30, "type": "INT"}
     }
     assert dom["midEditValueAfterExternalWrite"] == "-", (
         "the focused field was clobbered by an external repaint"
@@ -1629,7 +1952,7 @@ def test_per_slot_adoption_loops_independently(source: str) -> None:
     """The load-bearing difference from distributor.js (module docstring):
     `resolveAdoptedType` must be called ONCE PER VISIBLE SLOT inside
     `reconcileNode`'s own per-entry loop -- never once for the whole node."""
-    body = _function_body(source, "reconcileNode(state)")
+    body = _function_body(source, "reconcileNode(state, { liveConnect = false } = {})")
     assert "for (const entry of outputEntries(node))" in body
     assert "collectSlotLinkTypes(node, entry.idx)" in body
     assert "resolveAdoptedType(candidates)" in body
@@ -1748,8 +2071,8 @@ def test_value_input_skips_incomplete_numbers(source: str) -> None:
     """An unparseable value (empty, a bare '-', a trailing letter) must
     never overwrite the last complete committed number."""
     body = _function_body(source, "buildRowEl(state, n)")
-    assert "parseNumericInput(valueInput.value)" in body
-    assert "if (parsed === null) return" in body
+    assert "valueFromTyping(valueInput.value, storedTypeOf(entry))" in body
+    assert "if (value === undefined) return" in body
 
 
 # --------------------------------------------------------- checkbox feature
@@ -1808,7 +2131,7 @@ def test_slot_carries_content_folds_in_disabled(source: str) -> None:
     name/value happen to be blank -- slotCarriesContent's own rule, pinned
     at the call site too since this is the row-count/prune floor."""
     body = _function_body(source, "slotCarriesContent(entry)")
-    assert "if (entry.enabled === false) return true" in body
+    assert "entry.enabled === false" in body
 
 
 def test_apply_enabled_state_to_wiring_is_called_from_sync_node(source: str) -> None:
@@ -1854,7 +2177,7 @@ def test_auto_reenable_runs_before_the_general_sync(source: str) -> None:
     as a stale-wiring mismatch instead."""
     body = _function_body(source, "wireRowSync(state)")
     reenable_at = body.index("autoReenableNewlyWiredRows(state)")
-    reconcile_at = body.index("reconcileNode(state)")
+    reconcile_at = body.index("reconcileNode(state, { liveConnect: true })")
     assert reenable_at < reconcile_at
 
 
@@ -1993,3 +2316,137 @@ def test_growth_defers_past_the_litegraph_call_frame(source: str) -> None:
     body = _function_body(source, "wireRowSync(state)")
     assert "setTimeout(" in body
     assert "hook.scheduled" in body
+
+
+# ------------------------------------------------- text rows (2026-12-08)
+
+
+def _check(number_controller_api: dict, key: str, cases: list, label: str) -> None:
+    got = number_controller_api["pure"][key]
+    assert len(got) == len(cases)
+    for case, actual in zip(cases, got, strict=True):
+        assert actual == case[-1], f"{label}{case[:-1]!r} -> {actual!r}, wanted {case[-1]!r}"
+
+
+def test_value_from_typing(number_controller_api: dict) -> None:
+    _check(number_controller_api, "valueFromTyping", VALUE_FROM_TYPING_CASES, "valueFromTyping")
+
+
+def test_value_for_adopted_type(number_controller_api: dict) -> None:
+    _check(
+        number_controller_api,
+        "valueForAdoptedType",
+        VALUE_FOR_ADOPTED_TYPE_CASES,
+        "valueForAdoptedType",
+    )
+
+
+def test_holds_non_numeric_text(number_controller_api: dict) -> None:
+    _check(
+        number_controller_api,
+        "holdsNonNumericText",
+        HOLDS_NON_NUMERIC_TEXT_CASES,
+        "holdsNonNumericText",
+    )
+
+
+def test_kinds_of_type(number_controller_api: dict) -> None:
+    _check(number_controller_api, "kindsOfType", KINDS_OF_TYPE_CASES, "kindsOfType")
+
+
+def test_would_mix_kinds(number_controller_api: dict) -> None:
+    _check(number_controller_api, "wouldMixKinds", WOULD_MIX_KINDS_CASES, "wouldMixKinds")
+
+
+def test_stored_type_of(number_controller_api: dict) -> None:
+    _check(number_controller_api, "storedTypeOf", STORED_TYPE_OF_CASES, "storedTypeOf")
+
+
+def test_combo_mismatch(number_controller_api: dict) -> None:
+    pure = number_controller_api["pure"]
+    for (value, options, is_problem), message in zip(
+        COMBO_MISMATCH_CASES, pure["comboMismatch"], strict=True
+    ):
+        assert bool(message) is is_problem, f"comboMismatch({value!r}, {options!r}) -> {message!r}"
+    text = pure["comboMismatchText"]
+    assert '"eulr"' in text and "sampler_name" in text
+    assert "a, b, c, d, ..." in text, "names a few options and says there are more"
+
+
+def test_mix_refusal_names_both_kinds_and_the_new_node_name(number_controller_api: dict) -> None:
+    message = number_controller_api["pure"]["mixRefusal"]
+    assert message.startswith("EPS Value Controller")
+    assert "number (INT)" in message and "dropdown (COMBO)" in message
+
+
+def test_blank_row_wired_into_text_takes_the_inputs_own_text(number_controller_api: dict) -> None:
+    """Wiring alone must not change what the workflow does: the row shows and
+    sends what the input already held. Typing then stores the text verbatim,
+    digits and the empty string included (a text row never turns '30' into a
+    number)."""
+    row = number_controller_api["dom"]["textRow"]
+    assert row["storedAfterWire"] == {"name": "", "value": "ComfyUI", "type": "STRING"}
+    assert row["boxAfterWire"] == "ComfyUI"
+    assert row["badge"] == "TEXT"
+    assert "epsnc-row-text" in row["rowClass"]
+    assert row["inputmode"] == "text"
+    assert row["outputType"] == "STRING"
+    assert row["storedAfterTyping"]["value"] == "shot 07"
+    assert row["storedAfterEmptying"]["value"] == ""
+    assert row["storedAfterDigits"]["value"] == "30"
+
+
+def test_a_number_wired_into_text_is_sent_as_its_text(number_controller_api: dict) -> None:
+    result = number_controller_api["dom"]["numberIntoText"]
+    assert result["stored"] == {"name": "n", "value": "7.5", "type": "STRING"}
+    assert result["box"] == "7.5"
+
+
+def test_unwired_text_and_the_number_input_refusals(number_controller_api: dict) -> None:
+    result = number_controller_api["dom"]["unwiredText"]
+    assert result["storedUnwired"] == {"name": "", "value": "portrait", "type": "*"}
+    assert "epsnc-row-text" in result["rowClassUnwired"]
+    assert result["intoNumberRefused"] and result["stepsStillUnwired"]
+    assert result["intoTextAccepted"]
+    assert result["storedAfterText"] == {"name": "", "value": "portrait", "type": "STRING"}
+    assert result["mixRefused"], "a row feeding text must not also feed a number input"
+    assert result["numericTextAccepted"]
+    assert result["numericTextStored"] == {"name": "", "value": 30, "type": "INT"}
+
+
+def test_dropdown_row_adopts_the_choice_and_reports_a_value_not_in_the_list(
+    number_controller_api: dict,
+) -> None:
+    result = number_controller_api["dom"]["dropdown"]
+    assert result["storedAfterWire"] == {"name": "", "value": "euler", "type": "STRING"}
+    assert result["badge"] == "TEXT"
+    assert "epsnc-row-value-bad" not in result["classOk"]
+    assert result["storedBad"]["value"] == "eulr", "what was typed is kept, not replaced"
+    assert "epsnc-row-value-bad" in result["classBad"]
+    assert "sampler_name" in result["titleBad"] and "euler, heun, dpmpp_2m" in result["titleBad"]
+    assert len(result["toastsAfterBad"]) == 1, "said once, not on every blur"
+    assert "Row 1" in result["toastsAfterBad"][0] and "eulr" in result["toastsAfterBad"][0]
+    assert "epsnc-row-value-bad" not in result["classFixed"]
+    assert result["toastCountAfterFix"] == 1
+
+
+def test_text_row_survives_untick_and_tick(number_controller_api: dict) -> None:
+    result = number_controller_api["dom"]["textRowToggle"]
+    assert result["unpluggedOff"] and result["storedOff"] == "shot" and result["typeOff"] == "*"
+    assert result["pluggedOn"]
+    assert result["storedOn"] == {"value": "shot", "type": "STRING"}
+
+
+def test_saved_text_row_restores_unchanged(number_controller_api: dict) -> None:
+    """A saved text '0' must come back as '0', not be replaced by the wired
+    input's own text: that takeover is for a live wire only."""
+    result = number_controller_api["dom"]["textRowRestore"]
+    assert result["stored"] == {"name": "prefix", "value": "0", "type": "STRING"}
+    assert result["box"] == "0"
+
+
+def test_text_on_a_number_row_is_reported_not_hidden(number_controller_api: dict) -> None:
+    result = number_controller_api["dom"]["textOnNumberRow"]
+    assert result["stored"]["value"] == "portrait"
+    assert "epsnc-row-value-bad" in result["cls"]
+    assert "sends 0" in result["title"]

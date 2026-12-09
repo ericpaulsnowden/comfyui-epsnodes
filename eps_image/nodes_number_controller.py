@@ -1,7 +1,23 @@
-"""EPSNumberController (FORMAT.md section 6.17, display: "EPS Number
-Controller") -- one node, up to MAX_OUTPUTS (currently 16) independently
-named number rows, each a plain number box wired to wherever a workflow
-needs a hand-typed number.
+"""EPSNumberController (FORMAT.md section 6.17, display: "EPS Value
+Controller"; "EPS Number Controller" until 2026-12-08 -- the class id, this
+module's name and the `num_N` socket names are unchanged so saved workflows
+keep opening) -- one node, up to MAX_OUTPUTS (currently 16) independently
+named rows, each a plain box wired to wherever a workflow needs a hand-typed
+number or text.
+
+**Text rows (owner ask 2026-12-08: "can we change the EPS Number controller
+to also accept strings").** A row's `value` may be a JSON string and its
+`type` may be `"STRING"` (the frontend writes that for a row wired into a
+STRING socket or a dropdown). Such a row returns a Python `str`: the stored
+string verbatim. The frontend converts a number to its text when the row
+adopts the type, so a number under a `"STRING"` tag is only ever a hand-built
+prompt; it is formatted here as best effort (`30` -> `"30"`). A string under
+`"INT"`/`"FLOAT"` is read as a number when it is one, else warned about and
+`0`. An untyped row returns a string as it is. A broken `"STRING"` row reads
+`""`, not `0`. Note that ComfyUI does not check a WIRED dropdown value
+against the dropdown's list (only literal widget values are validated), so a
+text row's value reaches the consuming node unchecked; the panel marks a
+value that is not in the list.
 
 The owner's own framing: "It could have any number of outputs. Each output
 would have a field attached to it where a user could type in a number. This
@@ -177,13 +193,13 @@ def _parse_values(values: Any) -> dict[str, Any]:
         # UnicodeDecodeError is a ValueError subclass, so raw undecodable
         # bytes from an exotic caller degrade the same way as garbled text.
         logger.warning(
-            "EPS Number Controller: malformed `values` (%s); every row reads as 0",
+            "EPS Value Controller: malformed `values` (%s); every row reads as 0",
             exc,
         )
         return {}
     if not isinstance(parsed, dict):
         logger.warning(
-            "EPS Number Controller: `values` was not a JSON object (got %r); "
+            "EPS Value Controller: `values` was not a JSON object (got %r); "
             "every row reads as 0",
             type(parsed).__name__,
         )
@@ -191,30 +207,78 @@ def _parse_values(values: Any) -> dict[str, Any]:
     return parsed
 
 
-def _coerce_slot(slot_key: str, entry: Any) -> int | float:
-    """Turn one `values[slot_key]` entry into the Python number its adopted
-    `type` calls for -- module docstring's coercion table. Never raises:
-    every way an entry can be broken (not an object, a missing/non-numeric/
-    NaN/inf/oversized `value`) degrades to `0` plus a logged WARNING, and
-    nothing here shares state with any other slot, so one bad row can never
-    drag a neighbour down with it.
+def _number_from_text(text: str) -> int | float | None:
+    """The number *text* spells, or None. Whole numbers stay `int`."""
+    stripped = text.strip()
+    if not stripped:
+        return 0
+    try:
+        return int(stripped)
+    except ValueError:
+        pass
+    try:
+        return float(stripped)
+    except ValueError:
+        return None
+
+
+def _text_from_number(value: float) -> str:
+    """A finite float as the text the panel would show for it: `30.0` is `"30"`."""
+    if value.is_integer() and abs(value) < 1e21:
+        return str(int(value))
+    return str(value)
+
+
+def _coerce_slot(slot_key: str, entry: Any) -> int | float | str:
+    """Turn one `values[slot_key]` entry into the Python value its adopted
+    `type` calls for -- module docstring's coercion table and "Text rows"
+    paragraph. Never raises: every way an entry can be broken (not an object,
+    a missing/non-numeric/NaN/inf/oversized `value`) degrades to `0` (`""`
+    for a text row) plus a logged WARNING, and nothing here shares state with
+    any other slot, so one bad row can never drag a neighbour down with it.
     """
     if not isinstance(entry, dict):
         logger.warning(
-            "EPS Number Controller: %s entry is not an object (got %r); reads as 0",
+            "EPS Value Controller: %s entry is not an object (got %r); reads as 0",
             slot_key,
             type(entry).__name__,
         )
         return 0
 
     raw_value = entry.get("value")
+    slot_type = entry.get("type")
+    if slot_type == "STRING":
+        if isinstance(raw_value, str):
+            return raw_value
+        if isinstance(raw_value, int) and not isinstance(raw_value, bool):
+            return str(raw_value)
+        if isinstance(raw_value, float) and math.isfinite(raw_value):
+            return _text_from_number(raw_value)
+        logger.warning(
+            "EPS Value Controller: %s is a text row but its `value` is %r; reads as empty text",
+            slot_key,
+            raw_value,
+        )
+        return ""
+    if isinstance(raw_value, str):
+        if slot_type not in ("INT", "FLOAT"):
+            return raw_value  # an untyped row holding text
+        parsed = _number_from_text(raw_value)
+        if parsed is None:
+            logger.warning(
+                "EPS Value Controller: %s feeds a number input but holds text (%r); reads as 0",
+                slot_key,
+                raw_value,
+            )
+            return 0
+        raw_value = parsed
     # `bool` is an `int` subclass in Python -- rejected explicitly so a
     # stray JSON `true`/`false` (never something a user typed into a number
     # box) degrades like any other non-numeric value instead of quietly
     # becoming 1/0.
     if isinstance(raw_value, bool) or not isinstance(raw_value, (int, float)):
         logger.warning(
-            "EPS Number Controller: %s `value` is not a number (got %r); reads as 0",
+            "EPS Value Controller: %s `value` is not a number (got %r); reads as 0",
             slot_key,
             raw_value,
         )
@@ -228,13 +292,12 @@ def _coerce_slot(slot_key: str, entry: Any) -> int | float:
         # represent as a float", not "this number is not finite".
         if math.isnan(raw_value) or math.isinf(raw_value):
             logger.warning(
-                "EPS Number Controller: %s `value` is not finite (%r); reads as 0",
+                "EPS Value Controller: %s `value` is not finite (%r); reads as 0",
                 slot_key,
                 raw_value,
             )
             return 0
 
-        slot_type = entry.get("type")
         if slot_type == "INT":
             # Deliberately NOT `round()`: Python rounds halves to EVEN
             # (2.5 -> 2 but 3.5 -> 4), which reads as a plain bug to anyone
@@ -265,7 +328,7 @@ def _coerce_slot(slot_key: str, entry: Any) -> int | float:
         # literal) -- pathological, but "never raise" means even this
         # degrades rather than crashing the node.
         logger.warning(
-            "EPS Number Controller: %s `value` is too large to represent (%r); reads as 0",
+            "EPS Value Controller: %s `value` is too large to represent (%r); reads as 0",
             slot_key,
             raw_value,
         )
@@ -302,20 +365,24 @@ class EPSNumberController:
     # renamable outputs use.
     RETURN_NAMES = _SLOT_KEYS
     OUTPUT_TOOLTIPS = (
-        "This row's number -- a whole number or one with a decimal, "
+        "This row's value -- a whole number, a decimal or text, "
         "whichever kind the socket you wire it into expects.",
     ) * MAX_OUTPUTS
+    #: The node's name until 2026-12-08, so the node search still finds it.
+    SEARCH_ALIASES: ClassVar[list[str]] = ["EPS Number Controller", "number controller"]
     FUNCTION = "get_numbers"
     DESCRIPTION = (
-        "One place to keep every number your workflow uses -- steps, cfg, "
-        "a batch count, anything you'd otherwise type into a dozen "
-        "separate nodes. Each row is just a name and a plain number box. "
-        "Wire a row into a socket and it quietly becomes the right kind of "
-        "number for that socket -- a whole number or one with a decimal -- "
-        "you never have to choose. A new row appears as you use the last "
-        f"one, up to {MAX_OUTPUTS}. Because every number lives on this one "
-        "node, the EPS Universal State Controller can save and recall the "
-        "whole set together, even across different computers."
+        "One place to keep every hand-typed value your workflow uses -- "
+        "steps, cfg, a filename prefix, a sampler name, anything you'd "
+        "otherwise type into a dozen separate nodes. Each row is just a "
+        "name and a plain box. Wire a row into a socket and it quietly "
+        "becomes the right kind of value for that socket -- a whole number, "
+        "a decimal or text -- you never have to choose. Wired into a "
+        "dropdown, type one of its options exactly. A new row appears as "
+        f"you use the last one, up to {MAX_OUTPUTS}. Because every value "
+        "lives on this one node, the EPS Universal State Controller can "
+        "save and recall the whole set together, even across different "
+        "computers. (Formerly EPS Number Controller.)"
     )
 
     #: §6.16 state registry: the widget a Universal State Controller may
@@ -356,7 +423,7 @@ class EPSNumberController:
                         "multiline": False,
                         "hidden": True,
                         "tooltip": (
-                            "Every row's name, number, and adopted type, "
+                            "Every row's name, value, and adopted type, "
                             "maintained automatically by the panel -- you "
                             "don't need to edit this directly."
                         ),
@@ -366,15 +433,15 @@ class EPSNumberController:
         }
 
     def get_numbers(self, values: str = DEFAULT_VALUES) -> tuple[Any, ...]:
-        """Return one coerced Python number per `num_N` slot, in order,
-        always MAX_OUTPUTS long.
+        """Return one coerced Python value (a number, or a `str` for a text
+        row) per `num_N` slot, in order, always MAX_OUTPUTS long.
 
         Every failure mode degrades to `0` for just that slot (module
         docstring's degrade table) -- this never raises, and one bad row
         never affects any other.
         """
         parsed = _parse_values(values)
-        results: list[int | float] = []
+        results: list[int | float | str] = []
         for slot_key in _SLOT_KEYS:
             entry = parsed.get(slot_key)
             if entry is None:
