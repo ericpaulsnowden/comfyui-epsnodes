@@ -87,7 +87,7 @@ _STATE_BEARING_SPECS: list[tuple[str, type, str]] = [
     ("EPSSaveImage", EPSSaveImage, "EPS Save Image"),
     ("EPSDistributor", EPSDistributor, "EPS Distributor"),
     ("EPSCheckpointSwitcher", EPSCheckpointSwitcher, "EPS Checkpoint Switcher"),
-    ("EPSNumberController", EPSNumberController, "EPS Number Controller"),
+    ("EPSNumberController", EPSNumberController, "EPS Value Controller"),
     ("EPSBypass", EPSBypass, "EPS Bypass"),
     ("EPSGroupBypass", EPSGroupBypass, "EPS Group Bypass"),
 ]

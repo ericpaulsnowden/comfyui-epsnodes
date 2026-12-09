@@ -1,6 +1,8 @@
 /**
- * @file EPS Number Controller frontend (FORMAT.md proposed section 6.17).
- * Exports the `init()`/`attach(node)` hooks `web/eps_image.js` calls;
+ * @file EPS Value Controller frontend (FORMAT.md section 6.17). The node was
+ * "EPS Number Controller" until 2026-12-08; its class id (`EPSNumberController`),
+ * this file's name and the `num_N` socket names are unchanged, so saved
+ * workflows open as before. Exports the `init()`/`attach(node)` hooks `web/eps_image.js` calls;
  * `attach` no-ops for every node type other than `EPSNumberController`.
  *
  * Owner's ask, verbatim: "It could have any number of outputs. Each output
@@ -337,6 +339,40 @@
  * (checkpoint_switcher.js's `installExternalWriteSubscription`, this
  * pack's established shape for it).
  *
+ * **Text rows (owner ask 2026-12-08: "can we change the EPS Number controller
+ * to also accept strings").** A row's `value` is a JSON number OR a JSON
+ * string, and `type` may also be `"STRING"`. Rules, each in one function:
+ *   - `ALLOWED_TYPES` gains `STRING` and `COMBO` (a dropdown input: the
+ *     frontend types those inputs `COMBO`, and what they carry is a string).
+ *     Both are the `text` KIND, beside `number` (INT, FLOAT) and `boolean`.
+ *     A row is one kind (`wouldMixKinds`, refused in `wireTypeVeto`).
+ *   - `jsonTypeFor` writes `STRING` for both text types: the backend only
+ *     needs to know "send a str".
+ *   - `valueFromTyping` is what a keystroke means: a text row stores exactly
+ *     what was typed; a number row waits for a complete number, as before; an
+ *     UNWIRED row stores a number when the text is one and the text itself
+ *     otherwise (an emptied box is the blank row, `0`).
+ *   - `valueForAdoptedType` converts the stored value when a row adopts a
+ *     type: a number becomes its text (`30` -> `"30"`) for a text socket, and
+ *     text that reads as a number becomes that number for a number socket.
+ *     Converting HERE, at the edge, is what lets the backend send a text row's
+ *     string verbatim, so the box always shows exactly what is sent.
+ *   - An unwired row holding text that is not a number cannot be wired into a
+ *     number socket, nor text that is not an on/off answer into a BOOLEAN one
+ *     (`textCannotFeed`, refused in `wireTypeVeto`).
+ *   - A row still holding the blank `0`, wired live into a text socket, takes
+ *     that input's current widget text (`targetTextValue`), so wiring alone
+ *     never changes what the workflow does. Named or not: naming a row and
+ *     then wiring it is the usual order, and a typed `0` cannot be told from
+ *     an untouched row (`slotIsOccupied`'s documented trade-off).
+ *   - A wired row narrows its socket to ONE type, as it always has (INT or
+ *     FLOAT), so litegraph itself refuses a second wire of another type
+ *     before `wireTypeVeto` runs: a text row feeds STRING inputs or dropdowns,
+ *     not both.
+ *   - ComfyUI does NOT check a wired dropdown value against the list (only
+ *     literal widget values are validated), so `rowProblem` marks the box and
+ *     says so when the text is not one of the wired dropdown's options.
+ *
  * Fail-soft throughout (FORMAT.md section 7/8): `parseValues` never throws
  * on a malformed `values` string -- it degrades to `{}`, which
  * `computeVisibleRowCount` turns into exactly one blank spare row, never an
@@ -355,7 +391,7 @@ import { chainHook, el, findWidget, installMinWidth, linkById, nodeClassOf } fro
 export const CLASS_ID = 'EPSNumberController'
 const PREFIX = '[eps_image:number_controller]'
 const { warn } = loggerFor(PREFIX)
-const NODE_TITLE = 'EPS Number Controller'
+const NODE_TITLE = 'EPS Value Controller'
 
 /** The one real, serialized widget (module docstring). */
 export const VALUES_WIDGET_NAME = 'values'
@@ -378,7 +414,11 @@ export const WILDCARD = '*'
  * for why this must be an active refusal, not just a label. INT and FLOAT
  * are one KIND ("number"), BOOLEAN another; `wouldMixKinds` is the rule
  * that keeps a row to one kind. */
-export const ALLOWED_TYPES = ['INT', 'FLOAT', 'BOOLEAN']
+export const ALLOWED_TYPES = ['INT', 'FLOAT', 'BOOLEAN', 'STRING', 'COMBO']
+
+/** The row type tag written into `values` for a text row (wired into a
+ * `STRING` or a `COMBO` socket) -- module docstring's "Text rows" paragraph. */
+export const TEXT_TYPE = 'STRING'
 
 /** The ComfyUI type name of an on/off socket (a toggle widget's input, or an
  * optional BOOLEAN input) -- and the row type tag written into `values`. */
@@ -477,11 +517,7 @@ export function serializeValues(map) {
  */
 export function slotCarriesContent(entry) {
   if (!entry || typeof entry !== 'object') return false
-  if (entry.enabled === false) return true
-  const name = typeof entry.name === 'string' ? entry.name.trim() : ''
-  if (name !== '') return true
-  const value = entry.value
-  return typeof value === 'number' && Number.isFinite(value) && value !== 0
+  return entry.enabled === false || slotIsOccupied(entry)
 }
 
 /**
@@ -502,8 +538,18 @@ export function slotIsOccupied(entry) {
   if (!entry || typeof entry !== 'object') return false
   const name = typeof entry.name === 'string' ? entry.name.trim() : ''
   if (name !== '') return true
-  const value = entry.value
-  return typeof value === 'number' && Number.isFinite(value) && value !== 0
+  const value = normalizeStoredValue(entry.value)
+  return value !== 0 && value !== ''
+}
+
+/**
+ * A row's stored `value` as this file trusts it: a finite number or a string
+ * as-is, and the blank row's `0` for anything else (missing, `null`, a bool,
+ * `NaN`, an object from a hand-edited workflow). Exported for tests.
+ */
+export function normalizeStoredValue(raw) {
+  if (typeof raw === 'string') return raw
+  return typeof raw === 'number' && Number.isFinite(raw) ? raw : 0
 }
 
 /**
@@ -712,6 +758,82 @@ export function parseNumericInput(text) {
 }
 
 /**
+ * What typing *text* into a row's value box stores, given the row's current
+ * *jsonType* -- or `undefined` for "do not commit yet" (module docstring's
+ * "Text rows" paragraph). A text row keeps exactly what was typed, the empty
+ * string included. A number row waits for a complete number, so a mid-typing
+ * `-` never overwrites the last good one. An unwired row has no socket to
+ * obey: text that reads as a number is that number, an emptied box is the
+ * blank row's `0`, and anything else is kept as text. Pure; exported for
+ * tests.
+ */
+export function valueFromTyping(text, jsonType) {
+  if (typeof text !== 'string') return undefined
+  if (jsonType === TEXT_TYPE) return text
+  if (jsonType === BOOLEAN_TYPE) return parseBooleanInput(text) ?? undefined
+  const n = parseNumericInput(text)
+  if (n !== null) return n
+  if (jsonType !== WILDCARD) return undefined
+  return text.trim() === '' ? 0 : text
+}
+
+/**
+ * Which of `valueFromTyping`'s three rules a keystroke in a row follows --
+ * `TEXT_TYPE`, a number type, or the wildcard -- given the row's stored
+ * *entry* and the type its live links resolved to (*liveType*). The stored
+ * tag decides when it is concrete. Two rows have no concrete tag and still
+ * are not free: one wired into a number-only union such as `INT,FLOAT`
+ * (stored as `*` because it is neither one) stays a number row, and an
+ * UNTICKED row holding text stays a text row, so `007` is not turned into
+ * `7` before the tick plugs it back into its text input. Pure; exported for
+ * tests.
+ */
+export function typingTypeFor(entry, liveType) {
+  const stored = storedJsonType(entry)
+  if (stored !== WILDCARD) return stored
+  const kinds = kindsOfType(liveType)
+  if (kinds.length === 1 && kinds[0] === 'number') return 'FLOAT'
+  if (kinds.length === 1 && kinds[0] === 'boolean') return BOOLEAN_TYPE
+  if (entry?.enabled === false && typeof entry.value === 'string') return TEXT_TYPE
+  return WILDCARD
+}
+
+/**
+ * The stored value a row should hold once it has adopted *jsonType* (module
+ * docstring's "Text rows" paragraph): a number becomes its text for a text
+ * row; text that reads as a number (or is blank) becomes that number for a
+ * number row. Everything else is returned unchanged -- text that is not a
+ * number stays as it is on a number row, where `rowProblem` reports it and
+ * the backend sends `0`. Pure; exported for tests.
+ */
+export function valueForAdoptedType(value, jsonType) {
+  if (jsonType === TEXT_TYPE) return typeof value === 'number' ? String(value) : value
+  if ((jsonType === 'INT' || jsonType === 'FLOAT') && typeof value === 'string') {
+    if (value.trim() === '') return 0
+    const n = parseNumericInput(value)
+    return n === null ? value : n
+  }
+  if (jsonType === BOOLEAN_TYPE && typeof value === 'string') {
+    if (value.trim() === '') return 0
+    return parseBooleanInput(value) ?? value
+  }
+  return value
+}
+
+/**
+ * Whether a row holding *value* has nothing to send to a socket of *kinds*
+ * (`kindsOfType`'s answer): text that is not a number for a number socket,
+ * text that is not an on/off answer for a BOOLEAN one. Blank text and
+ * numbers always can. Pure; exported for tests.
+ */
+export function textCannotFeed(value, kinds) {
+  if (typeof value !== 'string' || value.trim() === '' || kinds.length !== 1) return false
+  if (kinds[0] === 'number') return parseNumericInput(value) === null
+  if (kinds[0] === 'boolean') return parseBooleanInput(value) === null
+  return false
+}
+
+/**
  * Rounds half-away-from-zero, matching the backend's INT coercion exactly
  * (rig-verified: `2.5 -> 3`). `Math.round` alone disagrees on negatives
  * (`Math.round(-2.5) === -2`, backend says `-3`) -- module docstring.
@@ -742,7 +864,8 @@ export function snapToBoolean(value) {
  * value is never mutated by this. Exported for tests.
  */
 export function displayValueFor(value, jsonType) {
-  const n = typeof value === 'number' && Number.isFinite(value) ? value : 0
+  const n = normalizeStoredValue(value)
+  if (typeof n === 'string') return n // text is shown as stored
   if (jsonType === BOOLEAN_TYPE) return snapToBoolean(n)
   return jsonType === 'INT' ? roundHalfAwayFromZero(n) : n
 }
@@ -796,7 +919,7 @@ export function stateTextFor(jsonType, shownValue) {
  * painted as typed HERE. Pure; exported for tests. */
 export function storedJsonType(entry) {
   const type = entry?.type
-  return typeof type === 'string' && ALLOWED_TYPES.includes(type) ? type : WILDCARD
+  return type === 'INT' || type === 'FLOAT' || type === BOOLEAN_TYPE || type === TEXT_TYPE ? type : WILDCARD
 }
 
 // ---------------------------------------------------------------------------
@@ -826,9 +949,17 @@ function isGenericSlotType(type) {
  */
 export function isAllowedType(type) {
   if (isGenericSlotType(type)) return true
-  const members = String(type).split(',')
+  const members = String(socketTypeOf(type)).split(',')
   return members.some((member) => ALLOWED_TYPES.includes(member.trim().toUpperCase()))
 }
+
+/** A socket type as this file compares it: a dropdown input's type is the
+ * string `COMBO` on current frontends and was the ARRAY of its options on
+ * older ones (and in links they saved) -- both read as `COMBO`. */
+function socketTypeOf(type) {
+  return Array.isArray(type) ? 'COMBO' : type
+}
+
 
 /** Which KIND each allowed concrete type belongs to. INT and FLOAT are one
  * kind -- today's rule lets a row feed both (first wins, a mismatch is only
@@ -837,7 +968,9 @@ export function isAllowedType(type) {
 const KIND_OF_TYPE = new Map([
   ['INT', 'number'],
   ['FLOAT', 'number'],
-  [BOOLEAN_TYPE, 'boolean']
+  [BOOLEAN_TYPE, 'boolean'],
+  ['STRING', 'text'],
+  ['COMBO', 'text']
 ])
 
 /**
@@ -851,7 +984,7 @@ const KIND_OF_TYPE = new Map([
 export function kindsOfType(type) {
   if (isGenericSlotType(type)) return []
   const kinds = new Set()
-  for (const member of String(type).split(',')) {
+  for (const member of String(socketTypeOf(type)).split(',')) {
     const kind = KIND_OF_TYPE.get(member.trim().toUpperCase())
     if (kind) kinds.add(kind)
   }
@@ -879,8 +1012,12 @@ export function wouldMixKinds(carriedType, incomingType) {
 /** Plain-words name for what *type* is, for the refusal toast. */
 function describeKind(type) {
   const kinds = kindsOfType(type)
+  const name = String(socketTypeOf(type)).toUpperCase()
   if (kinds.length === 1 && kinds[0] === 'boolean') return 'an on/off (BOOLEAN) input'
-  return `a number (${String(type).toUpperCase()}) input`
+  if (kinds.length === 1 && kinds[0] === 'text') {
+    return name === 'COMBO' ? 'a dropdown (COMBO) input' : `a text (${name}) input`
+  }
+  return `a number (${name}) input`
 }
 
 /**
@@ -889,7 +1026,7 @@ function describeKind(type) {
  */
 export function mixRefusalMessage(carriedType, incomingType) {
   return (
-    `EPS Number Controller: a row is one kind -- this one already feeds ${describeKind(carriedType)}, ` +
+    `${NODE_TITLE}: a row is one kind -- this one already feeds ${describeKind(carriedType)}, ` +
     `so it can't also feed ${describeKind(incomingType)}. Use another row.`
   )
 }
@@ -908,7 +1045,7 @@ export function resolveAdoptedType(candidates) {
   const distinct = []
   for (const candidate of candidates) {
     if (isGenericSlotType(candidate)) continue
-    const value = String(candidate)
+    const value = String(socketTypeOf(candidate))
     if (!distinct.includes(value)) distinct.push(value)
   }
   if (distinct.length === 0) return { type: WILDCARD, mixed: false }
@@ -927,7 +1064,8 @@ export function resolveAdoptedType(candidates) {
  */
 export function jsonTypeFor(adoptedType) {
   if (isGenericSlotType(adoptedType)) return WILDCARD
-  const upper = String(adoptedType).toUpperCase()
+  const upper = String(socketTypeOf(adoptedType)).toUpperCase()
+  if (KIND_OF_TYPE.get(upper) === 'text') return TEXT_TYPE
   return ALLOWED_TYPES.includes(upper) ? upper : WILDCARD
 }
 
@@ -937,6 +1075,7 @@ export function jsonTypeFor(adoptedType) {
  * label for its unwired `image` input). Exported for tests. */
 export function typeBadgeFor(jsonType) {
   if (jsonType === BOOLEAN_TYPE) return 'BOOL'
+  if (jsonType === TEXT_TYPE) return 'TEXT'
   return jsonType === 'INT' || jsonType === 'FLOAT' ? jsonType : 'any'
 }
 
@@ -1136,6 +1275,67 @@ export function subgraphOutputSlotOf(graph, link) {
 function subgraphOutputIsTaken(slot) {
   if (typeof slot.getLinks === 'function') return slot.getLinks().length > 0
   return Array.isArray(slot.linkIds) && slot.linkIds.length > 0
+}
+
+/** The widget behind each live target input of output *idx*, as
+ * `{input, type, widget}` (targets with no widget are skipped). Never throws. */
+function targetWidgets(node, idx) {
+  const found = []
+  try {
+    const graph = node?.graph
+    for (const linkId of node.outputs?.[idx]?.links || []) {
+      const link = linkById(graph, linkId)
+      const target = link && graph?.getNodeById?.(link.target_id)
+      const input = target?.inputs?.[link.target_slot]
+      const widget = input?.widget?.name && findWidget(target, input.widget.name)
+      if (widget) found.push({ input: input.name, type: socketTypeOf(input.type), widget })
+    }
+  } catch (error) {
+    warn('targetWidgets failed', error)
+  }
+  return found
+}
+
+/** The current text of the first wired input of output *idx* that has a
+ * widget holding a string, else `''` (module docstring: a blank row wired
+ * into a text socket takes over what was already there). */
+function targetTextValue(node, idx) {
+  const hit = targetWidgets(node, idx).find(({ widget }) => typeof widget.value === 'string')
+  return hit ? hit.widget.value : ''
+}
+
+/**
+ * Why a dropdown would not accept *value*: a sentence naming the input and a
+ * few of its options, or `''` when *options* is not a list (nothing to check
+ * against) or contains the value. Pure; exported for tests.
+ */
+export function comboMismatch(value, inputName, options) {
+  if (!Array.isArray(options) || options.includes(value)) return ''
+  const sample = options.slice(0, 4).map(String).join(', ')
+  const more = options.length > 4 ? ', ...' : ''
+  return `"${value}" is not one of ${inputName}'s options (${sample}${more}). The run will fail there.`
+}
+
+/**
+ * What is wrong with a row as it stands, in words, or `''` (module
+ * docstring's "Text rows" paragraph): text on a number row, or a dropdown
+ * value the wired dropdown does not list -- ComfyUI checks neither for a
+ * wired input, so this is the only place the user is told before a run.
+ */
+function rowProblem(node, idx, value, jsonType) {
+  if ((jsonType === 'INT' || jsonType === 'FLOAT') && typeof value === 'string') {
+    return 'This row feeds a number input but holds text, so it sends 0. Type a number.'
+  }
+  if (jsonType === BOOLEAN_TYPE && typeof value === 'string') {
+    return 'This row feeds an on/off input but holds text, so it sends false. Type 1 or 0.'
+  }
+  if (jsonType !== TEXT_TYPE) return ''
+  for (const { input, type, widget } of targetWidgets(node, idx)) {
+    if (type !== 'COMBO') continue
+    const problem = comboMismatch(value, input, widget.options?.values)
+    if (problem) return problem
+  }
+  return ''
 }
 
 /**
@@ -1524,7 +1724,7 @@ function applyVisibleRowCount(state) {
  * Wrapped by every caller in try/catch; this function itself assumes
  * `state.widget` exists (callers all check first).
  */
-function reconcileNode(state) {
+function reconcileNode(state, { liveConnect = false } = {}) {
   const node = state.node
   const widget = state.widget
   if (!widget) return
@@ -1541,8 +1741,14 @@ function reconcileNode(state) {
 
     const existing = map[key]
     const name = typeof existing?.name === 'string' ? existing.name : ''
-    const rawValue = existing?.value
-    const value = typeof rawValue === 'number' && Number.isFinite(rawValue) ? rawValue : 0
+    const stored = normalizeStoredValue(existing?.value)
+    // A blank row the user just wired into a text socket takes over that
+    // input's own text; any other row's value is converted to the adopted
+    // type (module docstring's "Text rows" paragraph).
+    const value =
+      liveConnect && jsonType === TEXT_TYPE && stored === 0
+        ? targetTextValue(node, entry.idx)
+        : valueForAdoptedType(stored, jsonType)
     const enabled = isRowEnabled(existing)
     const rememberedLinks = ownedRememberedLinks(existing, node)
 
@@ -1695,8 +1901,10 @@ const CSS_TEXT = `
 .epsnc-row-disabled { opacity: 0.45; }
 .epsnc-row-enabled { flex: 0 0 auto; margin: 0; cursor: pointer; }
 .epsnc-row-index { flex: 0 0 auto; width: 16px; text-align: right; color: var(--descrip-text, #999); font-size: 10px; }
-.epsnc-row-name { flex: 1 1 auto; min-width: 0; background: var(--comfy-menu-bg, #262626); border: 1px solid var(--border-color, #444); color: var(--input-text, #ccc); border-radius: 3px; padding: 3px 6px; font-size: 11px; }
-.epsnc-row-value { flex: 0 0 auto; width: 64px; text-align: right; background: var(--comfy-menu-bg, #262626); border: 1px solid var(--border-color, #444); color: var(--input-text, #ccc); border-radius: 3px; padding: 3px 6px; font-size: 11px; }
+.epsnc-row-name { flex: 1 1 0; min-width: 0; background: var(--comfy-menu-bg, #262626); border: 1px solid var(--border-color, #444); color: var(--input-text, #ccc); border-radius: 3px; padding: 3px 6px; font-size: 11px; }
+.epsnc-row-value { flex: 1 1 0; min-width: 0; text-align: right; background: var(--comfy-menu-bg, #262626); border: 1px solid var(--border-color, #444); color: var(--input-text, #ccc); border-radius: 3px; padding: 3px 6px; font-size: 11px; }
+.epsnc-row-text .epsnc-row-value { text-align: left; }
+.epsnc-row-value-bad { border-color: var(--error-text, #ff4444); }
 .epsnc-row-state { display: none; flex: 0 0 auto; width: 30px; text-align: right; font-size: 10px; }
 .epsnc-row-state-on { display: block; color: #a8dd93; }
 .epsnc-row-state-off { display: block; color: var(--descrip-text, #999); }
@@ -1719,10 +1927,12 @@ function tooltipForType(jsonType) {
   if (jsonType === 'INT') return "Wired as a whole number (INT) -- matches what it's plugged into."
   if (jsonType === 'FLOAT') return "Wired as a decimal (FLOAT) -- matches what it's plugged into."
   if (jsonType === BOOLEAN_TYPE) return 'Wired as an on/off switch (BOOLEAN) -- 1 = true, 0 = false.'
-  return 'Not wired yet. Connect this output to fix it as a whole number, a decimal or an on/off switch.'
+  if (jsonType === TEXT_TYPE) return 'Wired as text -- sent exactly as typed.'
+  return 'Not wired yet. Connect this output and it becomes a whole number, a decimal, an on/off switch or text to match.'
 }
 
-const NUMBER_BOX_TOOLTIP = 'The number this output sends. Type a whole number or a decimal.'
+const NUMBER_BOX_TOOLTIP =
+  'What this output sends: a whole number, a decimal, or text. Wired into a dropdown, type one of its options exactly.'
 const BOOLEAN_BOX_TOOLTIP =
   'Type 1 for on (true) or 0 for off (false). true/false, on/off and yes/no work too, ' +
   'and any other number counts as on unless it is 0.'
@@ -1814,7 +2024,7 @@ function currentPanelHeight(state) {
  * (0/1, true/false, on/off, yes/no, any other number snapped) instead of
  * `parseNumericInput` -- the SAME commit-or-wait contract (null = keep the
  * previous value), so everything above about incomplete input holds for
- * both. The kind is read from the row's STORED type (`rowIsBoolean`), the
+ * both. The kind is read by `typingTypeFor`, the
  * one place the adopted type is already durable. The extra `stateEl` child
  * is the true/false word beside the box (`stateTextFor`); it sits between
  * the name and the value so the value box and the badge keep their columns.
@@ -1825,7 +2035,7 @@ function buildRowEl(state, n) {
     attrs: {
       type: 'checkbox',
       title:
-        "On: this number overrides whatever it's wired to. Off: disconnected -- " +
+        "On: this value overrides whatever it's wired to. Off: disconnected -- " +
         'the thing it was plugged into goes back to using its own value.'
     }
   })
@@ -1836,7 +2046,7 @@ function buildRowEl(state, n) {
       type: 'text',
       placeholder: slotName(n),
       title:
-        "What this number is for (optional) -- shown as the wire's label. " +
+        "What this value is for (optional) -- shown as the wire's label. " +
         `Leave blank to keep ${slotName(n)}.`
     }
   })
@@ -1844,7 +2054,6 @@ function buildRowEl(state, n) {
     className: 'epsnc-row-value',
     attrs: {
       type: 'text',
-      inputmode: 'decimal',
       spellcheck: 'false',
       title: NUMBER_BOX_TOOLTIP
     }
@@ -1860,11 +2069,12 @@ function buildRowEl(state, n) {
     syncNode(state)
   })
   valueInput.addEventListener('input', () => {
-    const parsed = rowIsBoolean(state, n)
-      ? parseBooleanInput(valueInput.value)
-      : parseNumericInput(valueInput.value)
-    if (parsed === null) return // incomplete number -- wait for more keystrokes
-    writeSlotField(state.node, n, { value: parsed })
+    const entry = state.widget ? parseValues(state.widget.value)[slotName(n)] : undefined
+    const idx = outputIndexByName(state.node, slotName(n))
+    const liveType = resolveAdoptedType(collectSlotLinkTypes(state.node, idx)).type
+    const value = valueFromTyping(valueInput.value, typingTypeFor(entry, liveType))
+    if (value === undefined) return // incomplete number -- wait for more keystrokes
+    writeSlotField(state.node, n, { value })
     syncNode(state)
   })
   for (const input of [nameInput, valueInput]) {
@@ -1877,6 +2087,14 @@ function buildRowEl(state, n) {
     })
     input.addEventListener('blur', () => syncNode(state))
   }
+  // Said once per distinct problem, once the edit is finished (after the
+  // re-sync above has settled it): the box's red edge alone is easy to miss,
+  // and nothing else warns before the run fails.
+  valueInput.addEventListener('blur', () => {
+    const problem = state.problems.get(n) || ''
+    if (problem && state.toldProblems.get(n) !== problem) toast(state.node, 'warn', `Row ${n}: ${problem}`)
+    state.toldProblems.set(n, problem)
+  })
 
   const rowEl = el('div', { className: 'epsnc-row', attrs: { 'data-slot': String(n) } }, [
     enabledInput,
@@ -1887,13 +2105,6 @@ function buildRowEl(state, n) {
     typeEl
   ])
   return { n, el: rowEl, enabledInput, nameInput, stateEl, valueInput, typeEl }
-}
-
-/** Whether slot *n* is currently a BOOLEAN row, per its STORED type tag (the
- * durable record `reconcileNode` keeps in step with the wiring). */
-function rowIsBoolean(state, n) {
-  const map = state.widget ? parseValues(state.widget.value) : {}
-  return storedJsonType(map[slotName(n)]) === BOOLEAN_TYPE
 }
 
 /** Adds/removes row ELEMENTS (never their content) to make `state.rows`
@@ -1942,21 +2153,23 @@ function renderRows(state) {
     const key = slotName(row.n)
     const entry = map[key]
     const name = typeof entry?.name === 'string' ? entry.name : ''
-    const rawValue =
-      typeof entry?.value === 'number' && Number.isFinite(entry.value) ? entry.value : 0
+    const value = normalizeStoredValue(entry?.value)
     const jsonType = storedJsonType(entry)
-    const shownValue = displayValueFor(rawValue, jsonType)
+    const shownValue = displayValueFor(value, jsonType)
     const enabled = isRowEnabled(entry)
+    const problem = rowProblem(state.node, outputIndexByName(state.node, key), value, jsonType)
 
     if (activeElement !== row.nameInput) row.nameInput.value = name
     if (activeElement !== row.valueInput) row.valueInput.value = String(shownValue)
     row.enabledInput.checked = enabled
-    row.valueInput.title = tooltipForValue(jsonType)
+    row.valueInput.className = problem ? 'epsnc-row-value epsnc-row-value-bad' : 'epsnc-row-value'
+    row.valueInput.title = problem || tooltipForValue(jsonType)
+    state.problems.set(row.n, problem)
 
     // BOOLEAN rows get a true/false word beside the box; every other row
     // gets an empty, `display: none` one (module docstring), so INT/FLOAT/
     // untyped rows lay out exactly as before this feature existed.
-    const stateText = stateTextFor(jsonType, shownValue)
+    const stateText = typeof value === 'string' ? '' : stateTextFor(jsonType, shownValue)
     row.stateEl.textContent = stateText
     row.stateEl.title = stateText ? '1 = true (on), 0 = false (off).' : ''
     row.stateEl.className = stateText
@@ -1970,7 +2183,12 @@ function renderRows(state) {
 
     // Dimmed row = "off at a glance" (owner ask 6) without needing the
     // checkbox's own state consulted first.
-    row.el.className = enabled ? 'epsnc-row' : 'epsnc-row epsnc-row-disabled'
+    // A text row (wired as text, or unwired and holding text) reads left to
+    // right; a number stays right-aligned.
+    const isText = jsonType === TEXT_TYPE || typeof value === 'string'
+    row.el.className =
+      'epsnc-row' + (enabled ? '' : ' epsnc-row-disabled') + (isText ? ' epsnc-row-text' : '')
+    row.valueInput.setAttribute('inputmode', isText ? 'text' : 'decimal')
   }
 
   growNodeToFitRows(state)
@@ -1980,7 +2198,7 @@ function buildUi(state) {
   injectStyles()
   const hint = el('div', {
     className: 'epsnc-hint',
-    text: 'One row per number. Name it if you like -- wire an output to fix it as whole, decimal or on/off (1/0).'
+    text: 'One row per value: a whole number, a decimal, on/off (1/0) or text.'
   })
   state.listEl = el('div', { className: 'epsnc-list' })
   state.root = el('div', { className: 'epsnc-root' }, [hint, state.listEl])
@@ -2132,7 +2350,7 @@ function wireRowSync(state) {
     if (hook.restoring || !target.graph) return
     try {
       autoReenableNewlyWiredRows(state)
-      reconcileNode(state)
+      reconcileNode(state, { liveConnect: true })
       if (desiredRowCount(state) !== outputEntries(target).length) applyVisibleRowCount(state)
       renderRows(state)
     } catch (error) {
@@ -2209,7 +2427,7 @@ function wireTypeVeto(node) {
           toast(
             this,
             'warn',
-            `EPS Number Controller only carries whole numbers, decimals or on/off (BOOLEAN) values -- not ${inputType}.`
+            `${NODE_TITLE} carries numbers, on/off (BOOLEAN) values and text -- not ${inputType}.`
           )
           return false
         }
@@ -2224,6 +2442,17 @@ function wireTypeVeto(node) {
         const carriedType = resolveAdoptedType(collectSlotLinkTypes(this, outputIndex)).type
         if (wouldMixKinds(carriedType, inputType)) {
           toast(this, 'warn', mixRefusalMessage(carriedType, inputType))
+          return false
+        }
+        // Text that is not a number (or not an on/off answer) has nothing to
+        // send to that kind of input.
+        const stored = parseValues(findWidget(this, VALUES_WIDGET_NAME)?.value)[output.name]?.value
+        if (textCannotFeed(stored, kindsOfType(inputType))) {
+          toast(
+            this,
+            'warn',
+            `${NODE_TITLE}: this row holds text ("${stored}"), so it can't feed ${describeKind(inputType)}. Change what it holds first.`
+          )
           return false
         }
       }
@@ -2273,7 +2502,7 @@ export function attach(node) {
     // means "no baseline yet", so its very first call trusts whatever size
     // the node already has (only enforcing the floor) instead of computing
     // a delta against a row count that never actually preceded it.
-    const state = { node, widget, rows: [], root: null, listEl: null, domWidget: null, lastRowCount: null }
+    const state = { node, widget, rows: [], root: null, listEl: null, domWidget: null, lastRowCount: null, problems: new Map(), toldProblems: new Map() }
     buildUi(state)
     wireRowSync(state)
     wireTypeVeto(node)
