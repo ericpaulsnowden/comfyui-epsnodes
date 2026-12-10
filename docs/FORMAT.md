@@ -6215,6 +6215,41 @@ from a draw.
   `/upload/image` route, verified working for a genuine non-loopback caller
   on the rig).
 
+**§7.5 amendment — hidden plumbing widgets have no input socket
+(2026-12-09).** Owner report: two chained Prompt Notebooks failed with
+`could not read r34l1sm`. The frontend gives every widget built from
+INPUT_TYPES an input socket, and `"hidden": True` hides the widget's row but
+not its socket. With no row to anchor it, the socket sits at the top of the
+node, on top of the first real input (the Notebook had four hidden sockets
+stacked over `text`), and the canvas draws it whenever a link of a matching
+type is dragged. A drag meant for `text` landed on `file`, so the run opened
+a "notebook" named after the upstream prompt. Rules:
+- **Every input declared `"hidden": True` on an EPSNodes node has no input
+  socket.** `web/lora_library/hidden_sockets.js` removes them for every node
+  whose category starts with `EPSNodes`, reading the names from the node
+  definition, so the Python `"hidden": True` flag stays the one source of
+  truth. The widget itself is untouched: it serializes and reaches Python as
+  before. Nothing in the pack drives a hidden widget over a link; the
+  "is it wired?" checks in `switcher.js` and `checkpoint_switcher.js` are now
+  unreachable for those widgets and stay as harmless guards.
+- **A link into a hidden socket is removed**, on load as well as on creation,
+  with a console warning naming the node and one toast per batch telling the
+  user to reconnect it (usually to `text`). Guessing the intended input would
+  be worse than asking.
+- **Removal is deferred to the next task** after `nodeCreated` and after
+  every `onConfigure`. Saved links name their target socket by number, and
+  the frontend only matches them back by name at the end of a load
+  (`realignInputLinkSlots`, frontend 1.61). Removing sockets earlier shifted
+  the numbers first: on the rig a correct saved link into `text` was lost and
+  a stray one into `file` re-attached itself to `text`. Removing after the
+  load lets `removeInput` re-number the remaining links correctly
+  (rig-verified on frontend 1.61.13, classic canvas and Vue nodes: fresh
+  nodes, old workflows with good and stray links, paste, save/reload, queue).
+- **Server side**, `LibraryContext.resolve_notebook_file` rejects a `file`
+  value containing a line break with a message naming the likely cause (a
+  prompt wired into the hidden file input), instead of the OS error the
+  report showed.
+
 **Free-form `file` values are NOT covered by §7.6 (v0.84.0).**
 `path_heal.js` matches COMBO values against
 `folder_paths.get_filename_list`; a Notebook / Prompt Builder `file` (or a

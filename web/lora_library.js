@@ -20,6 +20,7 @@ import * as controller from './lora_library/controller.js'
 import * as universalController from './lora_library/universal_controller.js'
 import * as picker from './lora_library/picker.js'
 import * as pathHeal from './lora_library/path_heal.js'
+import * as hiddenSockets from './lora_library/hidden_sockets.js'
 import { SETTINGS, initSettings } from './lora_library/settings.js'
 
 /**
@@ -101,6 +102,9 @@ app.registerExtension({
     // FORMAT.md §7.6: every node (any type) gets a chained onConfigure so a
     // PASTED node's model paths heal too; the load path is loadedGraphNode.
     safely('pathHeal.attachConfigureHeal', () => pathHeal.attachConfigureHeal(node))
+    // Every EPSNodes node, both families: hidden plumbing widgets lose their
+    // input socket, now and after each configure (hidden_sockets.js).
+    safely('hiddenSockets.attachHiddenSocketGuard', () => hiddenSockets.attachHiddenSocketGuard(node))
   },
 
   /**
@@ -112,6 +116,7 @@ app.registerExtension({
    */
   loadedGraphNode(node) {
     safely('pathHeal.loadedGraphNode', () => pathHeal.loadedGraphNode(node))
+    safely('hiddenSockets.scheduleDrop', () => hiddenSockets.scheduleDrop(node))
   },
 
   /**

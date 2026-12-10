@@ -1249,6 +1249,37 @@ class TestCheckConflict:
         assert exc_info.value.current_mtime == 200.0
 
 
+class TestResolveNotebookFileRejectsMultilineText:
+    """2026-12-09 owner report: an upstream prompt wired into the Notebook's
+    hidden ``file`` socket arrived here as multi-line prompt text, and the run
+    failed as ``could not read r34l1sm`` (the OS refuses the name; the log line
+    stops at the first line break). No file name contains a line break, so the
+    value is rejected up front with a message that names the likely cause.
+    """
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "r34l1sm, a photo of a lighthouse\nsecond line",
+            "loras.md\r\nextra",
+            "  first line\nsecond  ",
+        ],
+    )
+    def test_multiline_values_raise_valueerror(self, context: LibraryContext, value: str) -> None:
+        with pytest.raises(ValueError) as exc_info:
+            context.resolve_notebook_file(value)
+        message = str(exc_info.value)
+        assert "holds text, not a file name" in message
+        assert "'text' input" in message
+
+    def test_message_quotes_the_start_of_the_text(self, context: LibraryContext) -> None:
+        with pytest.raises(ValueError, match="r34l1sm"):
+            context.resolve_notebook_file("r34l1sm, a photo\nmore")
+
+    def test_single_line_names_still_resolve(self, context: LibraryContext) -> None:
+        assert context.resolve_notebook_file("loras.md").name == "loras.md"
+
+
 class TestResolveNotebookFileRejectsUriValues:
     """2026-07-26 owner report (Linux): a typed ``smb://`` address used to be
     silently swallowed. ``Path("smb://host/x")`` collapses the double slash to
