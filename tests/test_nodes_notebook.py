@@ -56,6 +56,15 @@ class TestReadEntry:
         with pytest.raises(ValueError, match=r"loras\.md"):
             node.read_entry(file="loras.md", entry="Anything")
 
+    def test_prompt_text_in_file_raises_a_clear_error(self, library_dir: Path) -> None:
+        # 2026-12-09 owner report: two chained Notebooks, the first one's
+        # prompt landed on the second's hidden `file` socket. The run used to
+        # fail as "could not read r34l1sm".
+        _write_notebook(library_dir, "loras.md", "## E\nx\n")
+        node = nodes_notebook.LoraLibraryNotebook()
+        with pytest.raises(ValueError, match="holds text, not a file name"):
+            node.read_entry(file=["r34l1sm, a photo of a lighthouse\nsecond line"], entry=["E"])
+
     def test_missing_entry_raises_naming_the_entry(self, library_dir: Path) -> None:
         _write_notebook(library_dir, "loras.md", "## Real\nbody\n")
         node = nodes_notebook.LoraLibraryNotebook()

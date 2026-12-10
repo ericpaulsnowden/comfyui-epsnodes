@@ -438,6 +438,18 @@ class LibraryContext:
         machine's OS regardless of what the seam claims.
         """
         value = (file_value or "").strip() or DEFAULT_NOTEBOOK_FILENAME
+        if "\n" in value or "\r" in value:
+            # 2026-12-09 owner report: a prompt wired into the hidden `file`
+            # socket reached here as multi-line text and failed as the
+            # baffling "could not read r34l1sm" (the OS rejects the name, and
+            # the log line ends at the first line break). No file name has a
+            # line break, so say what actually happened.
+            preview = value.splitlines()[0][:40]
+            raise ValueError(
+                f"the notebook file setting holds text, not a file name (it starts "
+                f"{preview!r}). A prompt is probably wired into the node's hidden "
+                "file input; reconnect that link to the 'text' input instead."
+            )
         if "://" in value:
             scheme = value.split("://", 1)[0] or "that"
             raise ValueError(
