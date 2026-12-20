@@ -962,11 +962,13 @@ class TestParseRatio:
             ("1:1", (1, 1)),
             ("5:4", (5, 4)),
             ("4:5", (4, 5)),
+            ("4:3", (4, 3)),
+            ("3:4", (3, 4)),
             ("9:16", (9, 16)),
             ("16:9", (16, 9)),
         ],
     )
-    def test_all_five_ratio_options_parse(self, value: str, expected: tuple[int, int]) -> None:
+    def test_every_ratio_option_parses(self, value: str, expected: tuple[int, int]) -> None:
         assert nodes_resolution.parse_ratio(value) == expected
 
     @pytest.mark.parametrize(
@@ -981,7 +983,7 @@ class TestParseRatio:
 
 
 class TestConformToRatio:
-    """``conform_to_ratio`` truth table: all 5 ratios, both anchors,
+    """``conform_to_ratio`` truth table: every ratio option, both anchors,
     ``multiple_of`` interaction, and ``"none"`` as a pure passthrough."""
 
     def test_none_is_a_passthrough(self) -> None:
@@ -994,6 +996,8 @@ class TestConformToRatio:
             ("1:1", 1000, 1000),
             ("5:4", 1000, 800),
             ("4:5", 1000, 1250),
+            ("4:3", 1200, 900),
+            ("3:4", 900, 1200),
             ("9:16", 900, 1600),
             ("16:9", 1600, 900),
         ],
@@ -1012,6 +1016,8 @@ class TestConformToRatio:
             ("1:1", 1000, 1000),
             ("5:4", 800, 1000),
             ("4:5", 1250, 1000),
+            ("4:3", 900, 1200),
+            ("3:4", 1200, 900),
             ("9:16", 1600, 900),
             ("16:9", 900, 1600),
         ],
@@ -1084,8 +1090,11 @@ class TestRatioLockTailPosition:
         assert optional["ratio"][1]["default"] == "none"
         assert optional["ratio"][0] == nodes_resolution.RATIO_OPTIONS
 
-    def test_ratio_options_are_exactly_the_owners_five_plus_none(self) -> None:
-        assert nodes_resolution.RATIO_OPTIONS == ["none", "1:1", "5:4", "4:5", "9:16", "16:9"]
+    def test_ratio_options_are_exactly_the_owners_seven_plus_none(self) -> None:
+        """4:3 and 3:4 joined on 2026-12-19 (owner ask)."""
+        assert nodes_resolution.RATIO_OPTIONS == [
+            "none", "1:1", "5:4", "4:5", "4:3", "3:4", "9:16", "16:9",
+        ]  # fmt: skip
 
 
 class TestRatioLockEPSStateWidgets:

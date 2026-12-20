@@ -50,6 +50,8 @@ PARSE_RATIO_CASES = [
     ("'1:1'", {"w": 1, "h": 1}),
     ("'5:4'", {"w": 5, "h": 4}),
     ("'4:5'", {"w": 4, "h": 5}),
+    ("'4:3'", {"w": 4, "h": 3}),
+    ("'3:4'", {"w": 3, "h": 4}),
     ("'9:16'", {"w": 9, "h": 16}),
     ("'16:9'", {"w": 16, "h": 9}),
     ("'  4:5  '", {"w": 4, "h": 5}),
@@ -73,16 +75,20 @@ CONFORM_CASES = [
     # "none" is a pure passthrough.
     ({"width": 777, "height": 333}, "none", "width", 0, {"width": 777, "height": 333}),
     ({"width": 777, "height": 333}, "bogus", "height", 64, {"width": 777, "height": 333}),
-    # width-anchor: all 5 ratio options.
+    # width-anchor: every ratio option.
     ({"width": 1000, "height": 1}, "1:1", "width", 0, {"width": 1000, "height": 1000}),
     ({"width": 1000, "height": 1}, "5:4", "width", 0, {"width": 1000, "height": 800}),
     ({"width": 1000, "height": 1}, "4:5", "width", 0, {"width": 1000, "height": 1250}),
+    ({"width": 1200, "height": 1}, "4:3", "width", 0, {"width": 1200, "height": 900}),
+    ({"width": 900, "height": 1}, "3:4", "width", 0, {"width": 900, "height": 1200}),
     ({"width": 900, "height": 1}, "9:16", "width", 0, {"width": 900, "height": 1600}),
     ({"width": 1600, "height": 1}, "16:9", "width", 0, {"width": 1600, "height": 900}),
-    # height-anchor: all 5 ratio options.
+    # height-anchor: every ratio option.
     ({"width": 1, "height": 1000}, "1:1", "height", 0, {"width": 1000, "height": 1000}),
     ({"width": 1, "height": 800}, "5:4", "height", 0, {"width": 1000, "height": 800}),
     ({"width": 1, "height": 1250}, "4:5", "height", 0, {"width": 1000, "height": 1250}),
+    ({"width": 1, "height": 900}, "4:3", "height", 0, {"width": 1200, "height": 900}),
+    ({"width": 1, "height": 1200}, "3:4", "height", 0, {"width": 900, "height": 1200}),
     ({"width": 1, "height": 1600}, "9:16", "height", 0, {"width": 900, "height": 1600}),
     ({"width": 1, "height": 900}, "16:9", "height", 0, {"width": 1600, "height": 900}),
     # multiple_of snaps ONLY the derived dimension. Deliberately NOT an

@@ -2029,7 +2029,9 @@ hand with one shared case table (`tests/test_resolution.py` ↔
 `tests/test_resolution_scale_multiplier_js.py`).
 
 **M4 — ratio lock (v0.87.0, owner ask 2026-08-28).** A VISIBLE `ratio`
-combo — `none` (default), `1:1`, `5:4`, `4:5`, `9:16`, `16:9` — appended
+combo — `none` (default), `1:1`, `5:4`, `4:5`, `4:3`, `3:4` (these two since
+v0.110.28, owner ask 2026-12-19; the widget stores the text, so inserting
+mid-list is safe), `9:16`, `16:9` — appended
 LAST in `INPUT_TYPES` (after the hidden `presets`; §8's tail law, so every
 saved workflow's positional `widgets_values` is undisturbed). ONE uniform
 rule: whenever width or height changes for ANY reason, a locked ratio
