@@ -2028,6 +2028,17 @@ and tested; `roundHalfUp`/`scaleSide` mirror the backend's helpers by
 hand with one shared case table (`tests/test_resolution.py` ↔
 `tests/test_resolution_scale_multiplier_js.py`).
 
+**Ratio lock write rules (v0.110.29, review findings 2026-12-19).** The lock
+writes the side it derived with a bare assignment (`writeDerivedSide`), never
+through the widget's callback: the callback is the "user edited this" signal,
+and the echo re-derived the anchor from the rounded side and moved the typed
+number. `sizeAfterLockedEdit` gives both boxes after an edit: a width edit
+keeps the width; a height edit derives the width, then the height again from
+that width, because `_resolve_one` is stateless and anchors on the width
+whenever both are set. `resnapSize` (a `multiple_of` change) snaps the width
+first and derives the height from the snapped width. Invariant, tested against
+`_resolve_one`: the boxes show a size the backend returns unchanged.
+
 **M4 — ratio lock (v0.87.0, owner ask 2026-08-28).** A VISIBLE `ratio`
 combo — `none` (default), `1:1`, `5:4`, `4:5`, `4:3`, `3:4` (these two since
 v0.110.28, owner ask 2026-12-19; the widget stores the text, so inserting

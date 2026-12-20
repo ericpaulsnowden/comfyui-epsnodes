@@ -119,6 +119,23 @@ CONFORM_CASES = [
     ({"width": 0, "height": 0}, "1:1", "width", 0, {"width": 0, "height": 0}),
 ]
 
+#: (width, height, ratio, the box the user just edited, multiple_of, expected
+#: {width, height} in the boxes). Hand-derived; review findings 2026-12-19.
+LOCKED_EDIT_CASES = [
+    # A width edit keeps the width exactly.
+    (1152, 1024, "4:3", "width", 64, {"width": 1152, "height": 896}),  # 864 -> 896 (half up)
+    (1026, 1024, "4:3", "width", 0, {"width": 1026, "height": 770}),  # 769.5 -> 770
+    (1200, 1, "4:3", "width", 0, {"width": 1200, "height": 900}),
+    # A height edit that divides evenly keeps the height.
+    (1, 900, "4:3", "height", 0, {"width": 1200, "height": 900}),
+    (1, 1200, "3:4", "height", 0, {"width": 900, "height": 1200}),
+    # ...and one that cannot be reached settles on what the run will output:
+    # 1152 * 3/4 = 864 -> 896 wide; 896 * 4/3 = 1194.67 -> 1216 high.
+    (1, 1152, "3:4", "height", 64, {"width": 896, "height": 1216}),
+    # No ratio: nothing moves.
+    (1000, 700, "none", "height", 64, {"width": 1000, "height": 700}),
+]
+
 PROBE_JS = """
 import * as m from './extensions/comfyui-epsnodes/eps_image/resolution.js'
 
@@ -128,6 +145,9 @@ const out = {
     hasConformToRatio: typeof m.conformToRatio === 'function'
   },
   parseRatio: [%(parse_inputs)s].map((v) => m.parseRatio(v)),
+  sizeAfterLockedEdit: %(locked_inputs)s.map(([width, height, ratio, edited, multipleOf]) =>
+    m.sizeAfterLockedEdit({ width, height }, ratio, edited, multipleOf)
+  ),
   conformToRatio: %(conform_inputs)s.map(
     ([dims, ratio, anchor, multipleOf]) => m.conformToRatio(dims, ratio, anchor, multipleOf)
   )
@@ -163,6 +183,7 @@ def ratio_api(tmp_path_factory: pytest.TempPathFactory) -> dict:
     probe.write_text(
         PROBE_JS
         % {
+            "locked_inputs": json.dumps([list(case[:5]) for case in LOCKED_EDIT_CASES]),
             "parse_inputs": ", ".join(js for js, _ in PARSE_RATIO_CASES),
             "conform_inputs": json.dumps(
                 [[dims, ratio, anchor, mult] for dims, ratio, anchor, mult, _ in CONFORM_CASES]
@@ -288,9 +309,34 @@ class TestRatioLockAnchorChoice:
     edited is the anchor'; selecting a ratio while none was set anchors on
     width."""
 
-    def test_typed_width_or_height_edit_anchors_on_itself(self, source: str) -> None:
+    def test_a_typed_edit_under_a_lock_gives_the_expected_boxes(self, ratio_api: dict) -> None:
+        for case, got in zip(LOCKED_EDIT_CASES, ratio_api["sizeAfterLockedEdit"], strict=True):
+            assert got == case[5], f"{case[:5]} -> {got}, wanted {case[5]}"
+
+    def test_the_boxes_after_a_typed_edit_are_what_the_backend_runs(self, ratio_api: dict) -> None:
+        """The backend is stateless and works from the width, so whatever the
+        boxes show after an edit must come back unchanged from a run."""
+        from eps_image.nodes_resolution import _resolve_one
+
+        for case, got in zip(LOCKED_EDIT_CASES, ratio_api["sizeAfterLockedEdit"], strict=True):
+            ratio, multiple_of = case[2], case[4]
+            result = _resolve_one(
+                got["width"], got["height"], "stretch", "bilinear", multiple_of, None, ratio
+            )
+            # multiple_of also rounds a typed width at run time; the panel's own
+            # typed-edit snap (wireMultipleOfSnap) does that before the lock runs.
+            if multiple_of == 0 or got["width"] % multiple_of == 0:
+                assert (result[2], result[3]) == (got["width"], got["height"]), case[:5]
+
+    def test_the_lock_never_reports_its_own_write_as_a_user_edit(self, source: str) -> None:
+        """Writing the derived side through `setWidgetValue` fires that side's
+        callback, which re-derives the ANCHOR from the rounded value and moves
+        the number the user typed (1152 wide at 4:3, multiple_of 64 -> 1216).
+        Review finding 2026-12-19; seen live on the Mac rig."""
         body = _function_body(source, "wireRatioLock(node)")
-        assert "conformNodeSizeToRatio(node, w, h, name)" in body
+        live = body.split("'onConfigure'")[0]
+        assert "setWidgetValue(" not in live
+        assert "writeDerivedSide(" in live
 
     def test_picking_a_ratio_anchors_on_width(self, source: str) -> None:
         body = _function_body(source, "wireRatioLock(node)")

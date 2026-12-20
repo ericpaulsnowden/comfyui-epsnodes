@@ -84,6 +84,20 @@ SNAP_DIMENSION_CASES = [
     (1023, float("nan"), 0, 16384, 1023),
 ]
 
+#: (width, height, ratio, unit) the boxes hold when `multiple_of` changes.
+#: The requirement is a fixed point, not a listed answer: the size the boxes
+#: then SHOW must be the size the backend outputs when handed those shown
+#: values (test_resnap_size_matches_what_the_backend_runs).
+RESNAP_SIZE_CASES = [
+    (1056, 1408, "3:4", 64),  # review finding 2026-12-19: was 1088 x 1408
+    (1120, 840, "4:3", 64),  # was 1152 x 832
+    (1000, 800, "5:4", 64),
+    (1000, 563, "16:9", 8),
+    (1023, 777, "none", 4),
+    (1000, 1000, "1:1", 64),
+    (900, 1600, "9:16", 16),
+]
+
 PROBE_JS = """
 import * as m from './extensions/comfyui-epsnodes/eps_image/resolution.js'
 
@@ -91,6 +105,11 @@ const out = {
   exports: {
     hasSnapDimensionValue: typeof m.snapDimensionValue === 'function'
   },
+  resnapSize: %(resnap_cases)s.map(([width, height, ratio, unit]) =>
+    m.resnapSize({ width, height }, ratio, unit, {
+      widthMin: 0, widthMax: 16384, heightMin: 0, heightMax: 16384
+    })
+  ),
   snapDimensionValue: %(cases)s.map(
     ([value, unit, min, max]) => m.snapDimensionValue(value, unit, min, max)
   )
@@ -134,7 +153,7 @@ def multiple_of_api(tmp_path_factory: pytest.TempPathFactory) -> dict:
     cases_js = "[" + ", ".join(case_rows) + "]"
 
     probe = layout / "probe.mjs"
-    probe.write_text(PROBE_JS % {"cases": cases_js}, encoding="utf-8")
+    probe.write_text(PROBE_JS % {"cases": cases_js, "resnap_cases": json.dumps(RESNAP_SIZE_CASES)}, encoding="utf-8")
 
     result = subprocess.run(
         [NODE, str(probe)], capture_output=True, encoding="utf-8", timeout=60, cwd=layout
@@ -354,18 +373,34 @@ class TestSnapRespectsBounds:
 
 
 class TestRatioLockInteraction:
-    """Conform to the ratio FIRST, then snap (the round brief's ordering):
-    `resnapCurrentSizeToMultipleOf` calls `conformNodeSizeToRatio` before
-    either `snapDimensionValue` call, and the self-snap wrap
+    """Snap the width, THEN conform the height to the ratio from it (what the
+    backend does with the same values), and the self-snap wrap
     (`wireMultipleOfSnap`) is installed BEFORE `wireRatioLock` in `attach()`
     so a locked ratio's own width/height wrap reads the already-snapped
     anchor when it derives the other axis."""
 
-    def test_resnap_conforms_before_snapping_either_axis(self, source: str) -> None:
-        body = _function_body(source, "resnapCurrentSizeToMultipleOf(node)")
-        conform_at = body.index("conformNodeSizeToRatio(")
-        first_snap_at = body.index("snapDimensionValue(")
-        assert conform_at < first_snap_at
+    def test_resnap_size_matches_what_the_backend_runs(self, multiple_of_api: dict) -> None:
+        """After `multiple_of` changes, the boxes must show the size the node
+        will actually output when it runs with the values shown (no image wired)."""
+        from eps_image.nodes_resolution import _resolve_one
+
+        for (width, height, ratio, unit), got in zip(
+            RESNAP_SIZE_CASES, multiple_of_api["resnapSize"], strict=True
+        ):
+            shown = (got["width"], got["height"])
+            result = _resolve_one(*shown, "stretch", "bilinear", unit, None, ratio)
+            backend = (result[2], result[3])
+            assert shown == backend, (
+                f"{width} x {height} at {ratio}, multiple_of {unit}: "
+                f"boxes show {shown}, the run outputs {backend}"
+            )
+
+    def test_resnap_size_known_answers(self, multiple_of_api: dict) -> None:
+        """Hand-derived: 1056 -> 1088; 1088 * 4/3 = 1450.67 -> 1472."""
+        got = multiple_of_api["resnapSize"]
+        assert got[0] == {"width": 1088, "height": 1472}
+        assert got[1] == {"width": 1152, "height": 896}  # 1152 * 3/4 = 864 -> 896 (half up)
+        assert got[4] == {"width": 1024, "height": 776}  # no ratio: each side on its own
 
     def test_multiple_of_snap_wired_before_ratio_lock_in_attach(self, source: str) -> None:
         attach = _function_body(source, "attach(node)")
