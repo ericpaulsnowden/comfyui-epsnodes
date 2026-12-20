@@ -1108,12 +1108,16 @@ function setWidgetValue(widget, value) {
  * raw `height` argument, silently undoing the lock. Pre-conforming once,
  * here, and writing the already-correct pair sidesteps that ordering
  * hazard entirely -- the ratio-lock wrap's own re-derivation on top of an
- * already-conformed pair is then a providable no-op (same inputs, same
- * deterministic math), never a second, different answer. */
+ * already-conformed pair is skipped outright (`withRatioDerivedWrite`):
+ * with rounding in play it was NOT a no-op and could move the width. */
 function writeSize(node, width, height) {
   const conformed = conformNodeSizeToRatio(node, width, height, 'width')
-  setWidgetValue(widgetByName(node, 'width'), conformed.width)
-  setWidgetValue(widgetByName(node, 'height'), conformed.height)
+  // Both writes are consequences of the conform above, not edits: under
+  // `withRatioDerivedWrite` the lock's wraps leave the pair as computed.
+  withRatioDerivedWrite(node, () => {
+    setWidgetValue(widgetByName(node, 'width'), conformed.width)
+    setWidgetValue(widgetByName(node, 'height'), conformed.height)
+  })
   renderGrid(node)
 }
 
@@ -2237,8 +2241,10 @@ function applyPresetValues(node, name) {
     if (Number.isFinite(requestedW) && Number.isFinite(requestedH)) {
       const conformed = conformNodeSizeToRatio(node, requestedW, requestedH, 'width')
       if (conformed.width !== requestedW || conformed.height !== requestedH) {
-        setWidgetValue(widgetByName(node, 'width'), conformed.width)
-        setWidgetValue(widgetByName(node, 'height'), conformed.height)
+        withRatioDerivedWrite(node, () => {
+          setWidgetValue(widgetByName(node, 'width'), conformed.width)
+          setWidgetValue(widgetByName(node, 'height'), conformed.height)
+        })
         toast(
           node,
           'warn',
@@ -3105,16 +3111,37 @@ function withRatioApplyGuard(node, fn) {
 }
 
 /**
- * Writes the side a ratio lock DERIVED. A bare assignment, not
- * `setWidgetValue`: that one calls the widget's callback, which is the
- * "user edited this field" signal, and the lock would then re-derive the
- * ANCHOR from the rounded derived side and move the number the user typed
- * (1152 wide at 4:3 with multiple_of 64 became 1216). Also used for the
- * edited height itself when `sizeAfterLockedEdit` had to correct it. The
- * caller repaints.
+ * Runs *fn* -- a write of a value the lock has ALREADY derived -- with
+ * `node._epsRatioDeriving` held, so the width/height callback wraps below do
+ * not "helpfully" derive the OTHER axis back from it.
+ *
+ * Why this exists (v1 branch 2026-10-05; main 2026-12-19, review finding): the
+ * lock's wraps re-derive the other axis whenever either field's callback
+ * fires, and a derived write is itself a write that fires a callback. So one
+ * typed edit used to bounce: derive height from width, then (height's own
+ * callback) derive width from that height, then height again... which only
+ * settles where both directions agree. With a ratio that divides evenly
+ * (every preset at a round width) the first derivation is already exact and
+ * nothing moves; with an inexact one it walks away from what was typed --
+ * 16:9, type width 1000: height 563, then width becomes 1001; 4:3 with
+ * multiple_of 64 at 1152 wide: width becomes 1216. The lock's own contract
+ * ("the dimension
+ * the user just edited is kept exactly") says it must not happen.
+ *
+ * The flag marks writes that are CONSEQUENCES, not edits: the other axis a
+ * wrap just derived, the height a ratio pick derived, the pre-conformed pair
+ * `writeSize` and a preset apply write. A real edit (typing, the arrows) never
+ * runs under it, so it still anchors on the field touched. Re-entrant (it
+ * restores the previous value), and a throwing *fn* can never leave it set.
  */
-function writeDerivedSide(widget, value) {
-  if (widget && widget.value !== value) widget.value = value
+function withRatioDerivedWrite(node, fn) {
+  const previous = node._epsRatioDeriving
+  node._epsRatioDeriving = true
+  try {
+    fn()
+  } finally {
+    node._epsRatioDeriving = previous
+  }
 }
 
 /**
@@ -3157,7 +3184,10 @@ function wireRatioLock(node) {
           const w = Number(widgetByName(node, 'width')?.value) || 0
           const h = Number(widgetByName(node, 'height')?.value) || 0
           const conformed = conformNodeSizeToRatio(node, w, h, 'width')
-          writeDerivedSide(widgetByName(node, 'height'), conformed.height)
+          // A derived write -- height's own wrap must not derive width back.
+          withRatioDerivedWrite(node, () =>
+            setWidgetValue(widgetByName(node, 'height'), conformed.height)
+          )
         })
         renderGrid(node)
       },
@@ -3172,6 +3202,9 @@ function wireRatioLock(node) {
       widget,
       'callback',
       function () {
+        // A callback fired by one of OUR derived writes (see
+        // `withRatioDerivedWrite`) has nothing to derive.
+        if (node._epsRatioDeriving) return
         const w = Number(widgetByName(node, 'width')?.value) || 0
         const h = Number(widgetByName(node, 'height')?.value) || 0
         const multipleOf = Number(widgetByName(node, 'multiple_of')?.value) || 0
@@ -3181,9 +3214,10 @@ function wireRatioLock(node) {
           name,
           multipleOf
         )
-        writeDerivedSide(widgetByName(node, 'width'), next.width)
-        writeDerivedSide(widgetByName(node, 'height'), next.height)
-        renderGrid(node)
+        withRatioDerivedWrite(node, () => {
+          setWidgetValue(widgetByName(node, 'width'), next.width)
+          setWidgetValue(widgetByName(node, 'height'), next.height)
+        })
       },
       { warn, label: 'ratio-lock apply (dimension callback)', onOriginalThrow: 'still-run' }
     )
@@ -3197,7 +3231,11 @@ function wireRatioLock(node) {
         const w = Number(widgetByName(this, 'width')?.value) || 0
         const h = Number(widgetByName(this, 'height')?.value) || 0
         const conformed = conformNodeSizeToRatio(this, w, h, 'width')
-        if (conformed.height !== h) setWidgetValue(widgetByName(this, 'height'), conformed.height)
+        if (conformed.height !== h) {
+          withRatioDerivedWrite(this, () =>
+            setWidgetValue(widgetByName(this, 'height'), conformed.height)
+          )
+        }
       })
     },
     { warn, label: 'ratio-lock post-configure reconcile', onOriginalThrow: 'still-run' }
