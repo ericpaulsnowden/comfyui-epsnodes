@@ -1557,6 +1557,11 @@ dimensions. It replaces a resize node + a reroute + a get-image-size node.
   recalculated — and the node tells you when it did, naming both the size
   you picked and the size applied. Locking never un-selects a preset, and
   picking a preset never unlocks the ratio.
+  - **Your number stays put (v1.50.0).** Picking a ratio or typing a width
+    keeps the width exactly as it was and only moves the height. Typing a
+    height keeps it whenever the ratio and `multiple_of` allow; when they
+    don't, the box moves to the height the run will actually produce.
+    Changing `multiple_of` now leaves both boxes showing the size that runs.
 - **See past a switcher**: the incoming-size readout and *copy from image*
   now look through an EPS Switcher, EPS Distributor or Reroute to the real
   loaders. If a switcher has several differently-sized images enabled at
