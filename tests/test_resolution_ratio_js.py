@@ -334,9 +334,11 @@ class TestRatioLockAnchorChoice:
         the number the user typed (1152 wide at 4:3, multiple_of 64 -> 1216).
         Review finding 2026-12-19; seen live on the Mac rig."""
         body = _function_body(source, "wireRatioLock(node)")
-        live = body.split("'onConfigure'")[0]
-        assert "setWidgetValue(" not in live
-        assert "writeDerivedSide(" in live
+        assert "if (node._epsRatioDeriving) return" in body
+        # a drag / copy-from-image writes its pre-conformed pair as derived too
+        assert "withRatioDerivedWrite(node, () => {" in _function_body(
+            source, "writeSize(node, width, height)"
+        )
 
     def test_picking_a_ratio_anchors_on_width(self, source: str) -> None:
         body = _function_body(source, "wireRatioLock(node)")

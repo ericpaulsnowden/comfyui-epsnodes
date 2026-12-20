@@ -2028,11 +2028,13 @@ and tested; `roundHalfUp`/`scaleSide` mirror the backend's helpers by
 hand with one shared case table (`tests/test_resolution.py` ↔
 `tests/test_resolution_scale_multiplier_js.py`).
 
-**Ratio lock write rules (v0.110.29, review findings 2026-12-19).** The lock
-writes the side it derived with a bare assignment (`writeDerivedSide`), never
-through the widget's callback: the callback is the "user edited this" signal,
-and the echo re-derived the anchor from the rounded side and moved the typed
-number. `sizeAfterLockedEdit` gives both boxes after an edit: a width edit
+**Ratio lock write rules (v0.110.29, review findings 2026-12-19).** Every write that is a CONSEQUENCE of the lock (the derived side, the ratio
+pick's height, the pre-conformed pair from a drag, `copy from image` or a
+preset) runs under `withRatioDerivedWrite` (`node._epsRatioDeriving`), and
+the width/height wraps do nothing while it is held: a callback is the "user
+edited this" signal, and the echo re-derived the anchor from the rounded
+side and moved the typed number. (Same mechanism the v1 branch has had since
+2026-10-05.) `sizeAfterLockedEdit` gives both boxes after an edit: a width edit
 keeps the width; a height edit derives the width, then the height again from
 that width, because `_resolve_one` is stateless and anchors on the width
 whenever both are set. `resnapSize` (a `multiple_of` change) snaps the width
