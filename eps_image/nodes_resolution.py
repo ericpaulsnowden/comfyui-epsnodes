@@ -69,7 +69,9 @@ DEFAULT_PRESETS = "[]"
 #: MUST stay first/default: every hand-built `/prompt` payload that omits
 #: `ratio` entirely gets this same value via `resolve()`'s own default,
 #: so an API caller who has never heard of this feature runs unaffected.
-RATIO_OPTIONS = ["none", "1:1", "5:4", "4:5", "9:16", "16:9"]
+#: `4:3` / `3:4` added v0.110.28 (owner ask 2026-12-19), in the middle: the
+#: widget stores the chosen TEXT, never an index, so inserting is safe.
+RATIO_OPTIONS = ["none", "1:1", "5:4", "4:5", "4:3", "3:4", "9:16", "16:9"]
 DEFAULT_RATIO = "none"
 
 #: FORMAT.md §6.5 `scale_multiplier` (v0.101.0, owner spec 2026-10-29) --

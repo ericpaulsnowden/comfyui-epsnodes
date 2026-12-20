@@ -1372,7 +1372,7 @@ dimensions. It replaces a resize node + a reroute + a get-image-size node.
 ### Ratio lock and seeing through switchers (v0.87.0)
 
 - **Lock to a ratio**: the `ratio` dropdown — `none`, `1:1`, `5:4`, `4:5`,
-  `9:16`, `16:9` — keeps width and height locked together. Edit either and
+  `4:3`, `3:4` (both added in v0.110.28), `9:16`, `16:9` — keeps width and height locked together. Edit either and
   the other follows; picking a ratio recalculates height from the current
   width. `multiple_of` still rounds the recalculated side afterward. A lock
   beats a preset or *copy from image* too — width kept, height
