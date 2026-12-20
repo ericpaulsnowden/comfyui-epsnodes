@@ -3343,6 +3343,23 @@ export function conformToRatio(dims, ratio, anchor, multipleOf) {
   return { width, height: roundToMultipleOf(derived, multipleOf) }
 }
 
+/**
+ * The size both boxes should show after the user edits *edited* (`'width'`
+ * or `'height'`) under a locked *ratio*. A width edit keeps the width and
+ * derives the height. A height edit derives the width from it -- and then
+ * the height again from THAT width, because the backend is stateless and
+ * always works from the width when both are set: with rounding in play
+ * (`multiple_of`, or a ratio that does not divide evenly) the typed height
+ * may not be reachable, and the box must show the height that will run
+ * (3:4, multiple_of 64, height 1152 -> 896 wide -> runs as 896 x 1216).
+ * Pure; exported for tests.
+ */
+export function sizeAfterLockedEdit(dims, ratio, edited, multipleOf) {
+  if (edited !== 'height') return conformToRatio(dims, ratio, 'width', multipleOf)
+  const fromHeight = conformToRatio(dims, ratio, 'height', multipleOf)
+  return conformToRatio(fromHeight, ratio, 'width', multipleOf)
+}
+
 /** The `ratio` widget's current value, or `'none'` when the widget is
  * missing (pre-this-feature workflow mid-restore, or a build that never
  * attached it -- fail-soft, same posture as every other widget read in
@@ -3681,11 +3698,17 @@ function wireRatioLock(node) {
         if (node._epsRatioDeriving) return
         const w = Number(widgetByName(node, 'width')?.value) || 0
         const h = Number(widgetByName(node, 'height')?.value) || 0
-        const conformed = conformNodeSizeToRatio(node, w, h, name)
-        const otherName = name === 'width' ? 'height' : 'width'
-        withRatioDerivedWrite(node, () =>
-          setWidgetValue(widgetByName(node, otherName), conformed[otherName])
+        const multipleOf = Number(widgetByName(node, 'multiple_of')?.value) || 0
+        const next = sizeAfterLockedEdit(
+          { width: w, height: h },
+          currentRatioValue(node),
+          name,
+          multipleOf
         )
+        withRatioDerivedWrite(node, () => {
+          setWidgetValue(widgetByName(node, 'width'), next.width)
+          setWidgetValue(widgetByName(node, 'height'), next.height)
+        })
       },
       { warn, label: 'ratio-lock apply (dimension callback)', onOriginalThrow: 'still-run' }
     )
@@ -3882,22 +3905,34 @@ function resnapCurrentSizeToMultipleOf(node) {
   const unit = currentMultipleOfValue(node)
   if (!(unit > 0)) return
 
-  const conformed = conformNodeSizeToRatio(
-    node,
-    Number(widthWidget.value) || 0,
-    Number(heightWidget.value) || 0,
-    'width'
-  )
   const widthMin = Number(widthWidget.options?.min) || 0
   const widthMax = Number.isFinite(widthWidget.options?.max) ? widthWidget.options.max : Infinity
   const heightMin = Number(heightWidget.options?.min) || 0
   const heightMax = Number.isFinite(heightWidget.options?.max) ? heightWidget.options.max : Infinity
 
-  const nextWidth = snapDimensionValue(conformed.width, unit, widthMin, widthMax)
-  const nextHeight = snapDimensionValue(conformed.height, unit, heightMin, heightMax)
+  const { width: nextWidth, height: nextHeight } = resnapSize(
+    { width: Number(widthWidget.value) || 0, height: Number(heightWidget.value) || 0 },
+    currentRatioValue(node),
+    unit,
+    { widthMin, widthMax, heightMin, heightMax }
+  )
 
   if (widthWidget.value !== nextWidth) widthWidget.value = nextWidth
   if (heightWidget.value !== nextHeight) heightWidget.value = nextHeight
+}
+
+/**
+ * The size the width/height boxes should show once *unit* (`multiple_of`)
+ * applies to *dims* under *ratio*. Width first, THEN the ratio: the backend
+ * derives the height from the width it is handed, so the height shown must
+ * come from the SNAPPED width (1056 x 1408 at 3:4 with unit 64 is
+ * 1088 x 1472, not 1088 x 1408). Pure; exported for tests.
+ */
+export function resnapSize(dims, ratio, unit, bounds) {
+  const width = snapDimensionValue(dims.width, unit, bounds.widthMin, bounds.widthMax)
+  const conformed = conformToRatio({ width, height: dims.height }, ratio, 'width', unit)
+  const height = snapDimensionValue(conformed.height, unit, bounds.heightMin, bounds.heightMax)
+  return { width, height }
 }
 
 /**
