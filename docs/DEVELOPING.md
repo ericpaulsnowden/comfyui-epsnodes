@@ -214,7 +214,9 @@ ruff check .
    check the server log, not only the menu.
 3. Positional rules: new widget inputs go at the END of `optional` with a default (`widgets_values` restores
    by index); new outputs are appended to `RETURN_TYPES`. Plumbing widgets carry `"hidden": True` in their
-   input options for the Vue renderer (§7.5).
+   input options for the Vue renderer (§7.5); the same flag also removes the widget's input socket on both
+   renderers (`hidden_sockets.js`, §7.5 amendment 2026-12-09), so never mark a widget hidden if it should
+   accept a link.
 4. State registry: declare
    `EPS_STATE_WIDGETS: ClassVar[dict[str, Any]] = {"format": 1, "widgets": {name: {"kind": ...}}, "excluded": {name: "reason"}}`.
    Kinds are a closed set (`string`, `int`, `float`, `choice`, `lines`, `boolean`, `json_array`,
