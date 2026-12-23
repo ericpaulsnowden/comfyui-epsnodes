@@ -144,6 +144,8 @@ own bind address:
     alongside `library_dir`, written ONLY through the loopback-only
     `POST /lora_library/remote_dirs`. §7.2's "Share this folder with remote
     browsers" toggle is its one UI, and it appears only for a LOCAL viewer.
+    Once ticked it stays visible, ticked, for exactly the folder in the list
+    (v0.110.31; it used to disappear, leaving no way to revoke).
   - **Why not simply let remote reads through.** The `file` value arrives in
     the request, and the workflow that "chose" it lives in the browser — so
     the server cannot distinguish a path the host's workflow configured from
@@ -328,6 +330,15 @@ and a later edit would pass the check and overwrite that save.
 `resolution_presets_store.load_presets` follow this. (The set / Universal
 State / config loaders `stat` BEFORE they read and key a cache on it, which
 fails safe: a newer file just re-reads.)
+
+**A save keeps the file's permissions, and refuses a read-only file
+(v0.110.31).** The temp file is created with ordinary umask permissions and
+then takes the target's mode (`_open_temp_beside`, in both atomic writers).
+`mkstemp`'s private `0600` used to replace it, so one save locked every other
+user of a share out of the notebook. A target with no write bit at all raises
+`PermissionError` before anything is written: `os.replace` needs only the
+FOLDER to be writable and would overwrite it silently. The check reads mode
+bits, never `os.access`, which network mounts answer unreliably.
 
 **A failed save is a JSON 5xx.** Every save goes through
 `context._atomic_write_text`, which turns any `OSError` (read-only share →
@@ -4922,8 +4933,9 @@ category "EPSNodes"; class id frozen once shipped (§8).
 
 **No duplicate blocks (v0.89.0, owner ask).** `appendBlock()` is the single
 choke point for adding to `blocks` and refuses a name already present;
-`parseBlocks()` dedupes on read too, so a hand-edited or pre-fix value with a
-repeat loads clean instead of double-rendering. The left pane marks an
+`parseBlocks()` dedupes on read too, and `adoptBlocksWidget()` writes the
+deduped list back to the widget (v0.110.31), because the run reads the widget:
+a pre-fix value with a repeat used to show once and run twice. The left pane marks an
 already-added row (dimmed + an `added` badge) and never attaches its
 double-click handler, so the gesture and the data guard agree rather than one
 silently overruling the other.
@@ -6010,7 +6022,10 @@ hotkeys). Zero matches renders a "No prompts match" row.
     expectation is i can either double click a name to rename in place, or if
     I change the name at the top of the notebook the item becomes savable and
     I can save with the new name"). Entries AND category headers support both:
-    - **In place:** double-click the row. An input replaces the row's label,
+    - **In place:** double-click the row (counted by `createDoubleTap` in
+      `group_helpers.js` as each tap completes: the list re-renders on
+      pointerup, so the browser never fires `dblclick` on these rows; the LoRA
+      State Controller's group headers work the same way). An input replaces the row's label,
       pre-selected; Enter commits, Esc cancels, clicking away commits.
     - **Editor header:** a NAME field at the top of the right pane always
       shows the active item's name. Editing it dirties the SAME Save button

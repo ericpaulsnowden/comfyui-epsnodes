@@ -291,7 +291,8 @@ captions).
   running ComfyUI:** open the notebook there and tick **"Share this folder with
   remote browsers"** under the file path. The laptop can then read and edit it
   normally. Only that machine can grant it, and it grants exactly that one
-  folder — not its parent, not a similarly-named neighbour.
+  folder — not its parent, not a similarly-named neighbour. The box stays
+  there, ticked, on that machine: untick it to stop sharing.
 - **What won't work is a `smb://…` URL** typed into the file box. That's a
   file-manager *address*, not a filesystem path — no program (ComfyUI
   included) can open one, and the node says so plainly instead of failing
@@ -304,8 +305,9 @@ captions).
   nothing is written — you get *File changed on disk* with **Reload** /
   **Overwrite** to resolve it yourself. Writes are atomic, and the file's
   existing CRLF/LF style is preserved so cross-OS diffs stay clean. If a save
-  fails (read-only share, full disk, dropped mount) the panel gets an error
-  naming the file and the cause, and the previous file is left untouched.
+  fails (read-only file or share, full disk, dropped mount) you get an error
+  message naming the file and the cause, and the previous file is left
+  untouched. A save keeps the file's permissions.
 - The workflow stores only the file path + selected entry name — never the
   text. The file is the truth; the node is a view.
 

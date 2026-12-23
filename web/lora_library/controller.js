@@ -792,7 +792,7 @@ import { pickServerFolder } from './notebook.js'
 import { setLibraryDir } from './settings.js'
 import { entryMatchesSearch, searchHaystack, searchWords } from './search.js'
 import { chainHook, el, installMinWidth } from './panel_helpers.js'
-import { PROP_RENAME_DRAFT, isGroupNameInput, groupNameFromInput, parseCollapsedGroups, parseRenameDraft, flushPendingNameEdit } from './group_helpers.js'
+import { PROP_RENAME_DRAFT, isGroupNameInput, groupNameFromInput, parseCollapsedGroups, parseRenameDraft, flushPendingNameEdit, blurredToWorkflowTab, createDoubleTap } from './group_helpers.js'
 
 // ---------------------------------------------------------------- constants
 
@@ -2626,6 +2626,7 @@ export function registerControllerNode() {
         // like the Universal State Controller's own `_searchQuery`).
         this._searchQuery = ''
         this._stateDrag = null
+        this._isDoubleTap = createDoubleTap()
         // v0.67.2 (owner report 2026-08-20: a reorder "moved, then moved
         // back, and finally showed up again where I had moved them"): the
         // local layout is the truth until the server confirms it. Every
@@ -3491,17 +3492,6 @@ export function registerControllerNode() {
           if (event.target === deleteBtn) return
           this._onStateRowPointerDown(event, { kind: 'header', category, el: header })
         })
-        // v0.68.1 (owner: groups "as identical as possible" to the Notebook):
-        // double-click = rename in place, the Notebook's header gesture. Its
-        // two preceding taps each toggled collapse (and re-rendered), so the
-        // editor mounts on the CURRENT header element, found by name.
-        header.addEventListener('dblclick', (event) => {
-          event.preventDefault()
-          event.stopPropagation()
-          this._stateDrag?.cleanup?.()
-          this._stateDrag = null
-          this._guarded('group rename', () => this._beginCategoryRename(category))
-        })
         header.addEventListener('keydown', (event) => {
           if (event.key !== 'Enter' && event.key !== ' ') return
           event.preventDefault()
@@ -3619,8 +3609,8 @@ export function registerControllerNode() {
         for (const type of ['pointerdown', 'mousedown', 'dblclick', 'click']) {
           input.addEventListener(type, (event) => event.stopPropagation())
         }
-        input.addEventListener('blur', () => {
-          if (this._categoryRename !== rename) return
+        input.addEventListener('blur', (event) => {
+          if (this._categoryRename !== rename || blurredToWorkflowTab(event)) return
           this._guarded('group rename commit', () => this._commitCategoryRename())
         })
         input.focus()
@@ -3776,7 +3766,13 @@ export function registerControllerNode() {
           } else if (drag.kind === 'entry') {
             this._guarded('state row click', () => this._onSetPicked(drag.label))
           } else {
+            // Double-click = rename in place, the Notebook's header gesture
+            // (createDoubleTap's doc: no `dblclick` event ever fires here).
+            // The second tap still toggles, undoing the first one's collapse;
+            // the editor then mounts on the re-rendered header.
+            const rename = this._isDoubleTap(drag.category)
             this._guarded('group collapse', () => this._toggleCategoryCollapsed(drag.category))
+            if (rename) this._guarded('group rename', () => this._beginCategoryRename(drag.category))
           }
           this._flushDeferredRender()
         }
