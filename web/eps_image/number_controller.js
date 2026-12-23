@@ -1080,7 +1080,7 @@ export function comboMismatch(value, inputName, options) {
   if (!Array.isArray(options) || options.includes(value)) return ''
   const sample = options.slice(0, 4).map(String).join(', ')
   const more = options.length > 4 ? ', ...' : ''
-  return `"${value}" is not one of ${inputName}'s options (${sample}${more}). The run will fail there.`
+  return `"${value}" is not one of ${inputName}'s options (${sample}${more}). The node may stop the run or quietly use another option.`
 }
 
 /**
@@ -1274,6 +1274,25 @@ function focusedSlotFloor(state) {
     if (row.nameInput === active || row.valueInput === active) return row.n
   }
   return 0
+}
+
+/**
+ * Carries this node's own unplug memory across an external write of `values`
+ * (a Universal State Controller Apply): a state saved while the row was on
+ * holds no `links`, so applying it would erase the targets a currently-off row
+ * remembers, leaving the row ticked with no wire and nothing to replay. Where
+ * the wires went is the node's business, not the saved state's, so every row
+ * that was off BEFORE the write keeps its memory; `applyEnabledStateToWiring`
+ * then replays it for a row the state switched on. Pure; exported for tests.
+ */
+export function keepUnplugMemory(previousMap, nextMap, node) {
+  const merged = { ...nextMap }
+  for (const [key, previous] of Object.entries(previousMap)) {
+    if (isRowEnabled(previous) || !merged[key]) continue
+    const links = ownedRememberedLinks(previous, node)
+    if (links.length > 0) merged[key] = { ...merged[key], ...memoryStamp(node), links }
+  }
+  return merged
 }
 
 /**
@@ -1576,6 +1595,7 @@ function syncNode(state) {
     applyVisibleRowCount(state)
     reconcileNode(state)
     renderRows(state)
+    state.settledValues = state.widget?.value ?? '{}'
   } catch (error) {
     warn('syncNode failed', error)
   }
@@ -2015,6 +2035,7 @@ function wireRowSync(state) {
       reconcileNode(state, { liveConnect: true })
       if (desiredRowCount(state) !== outputEntries(target).length) applyVisibleRowCount(state)
       renderRows(state)
+      state.settledValues = state.widget?.value ?? '{}'
     } catch (error) {
       warn('deferred sync failed', error)
     }
@@ -2146,7 +2167,7 @@ export function attach(node) {
     // means "no baseline yet", so its very first call trusts whatever size
     // the node already has (only enforcing the floor) instead of computing
     // a delta against a row count that never actually preceded it.
-    const state = { node, widget, rows: [], root: null, listEl: null, domWidget: null, lastRowCount: null, problems: new Map(), toldProblems: new Map() }
+    const state = { node, widget, rows: [], root: null, listEl: null, domWidget: null, lastRowCount: null, settledValues: '{}', problems: new Map(), toldProblems: new Map() }
     buildUi(state)
     wireRowSync(state)
     wireTypeVeto(node)
@@ -2162,6 +2183,11 @@ export function attach(node) {
       // `reloadFromWidget` fix, owner report 2026-08-14: compounding growth
       // on every reload -- `growNodeToFitRows`'s own docstring).
       state.lastRowCount = null
+      if (widget) {
+        widget.value = serializeValues(
+          keepUnplugMemory(parseValues(state.settledValues), parseValues(widget.value), node)
+        )
+      }
       syncNode(state)
     }
     installExternalWriteSubscription()
