@@ -528,6 +528,20 @@ out.basenames = [
     out.focusId = { unfocused, focused, outOfBounds }
   }
 
+  // One frame, then more: core enlarges a lone image by itself
+  // (`renderPreview`: `imageIndex = 0`), which is not the user's choice.
+  {
+    const { node, modeWidget, focusWidget } = makeGridNode(110, { mode: 'Emit' })
+    grid.setNodeImagesFromRefs(node, [R3('a.png')])
+    node.imageIndex = 0
+    grid.syncFocusFromView(node)
+    const alone = { focus: focusWidget.value, label: modeWidget.label ?? null }
+    grid.setNodeImagesFromRefs(node, [R3('a.png'), R3('b.png')])
+    grid.restoreFocusedView(node)
+    grid.syncFocusFromView(node)
+    out.focusLoneFrame = { alone, focus: focusWidget.value, index: node.imageIndex }
+  }
+
   // syncFocusFromView: writes the widget + fires its callback on a REAL
   // change, no-ops (no re-fire) when the resolved value hasn't changed.
   {
@@ -552,7 +566,7 @@ out.basenames = [
   // actually change what a Run does -- Emit mode AND a resolved focus.
   {
     const { node, modeWidget } = makeGridNode(103, { mode: 'Emit' })
-    node.images = [R3('a.png')]
+    node.images = [R3('a.png'), R3('b.png')]
     node.imageIndex = 0
     grid.syncFocusFromView(node)
     const emitFocused = modeWidget.label ?? null
@@ -1841,6 +1855,15 @@ def test_sync_focus_from_view_hints_only_in_emit_mode_with_a_resolved_focus(
     # claim emission is narrowed there either.
     assert hint["collectFocused"] is None
     assert hint["emitUnfocused"] is None
+
+
+def test_a_lone_frame_is_never_recorded_as_focused(grid_api: dict) -> None:
+    """Otherwise the first collected frame stays focused as more arrive and
+    Emit sends only that one."""
+    lone = grid_api["focusLoneFrame"]
+    assert lone["alone"] == {"focus": "", "label": None}
+    assert lone["focus"] == ""
+    assert lone["index"] is None
 
 
 def test_delete_of_the_focused_tile_clears_the_focus_widget_too(grid_api: dict) -> None:

@@ -2692,6 +2692,12 @@ and the PreviewImage never executed. There were no node errors and no toast.
 
   The owner still has to eyeball the dim colour and Vue nodes mode.
 
+**A single frame is never focused (v0.110.31).** ComfyUI enlarges a lone
+image by itself (`imageIndex = 0`), so with one buffered frame the enlarged
+view says nothing about what the user chose. `focus` stays empty until the
+buffer holds at least two frames; before, the first collected frame stayed
+focused as more arrived and Emit sent only that one.
+
 **A tab switch could silently un-focus a frame (§7.9, tab-switch sweep
 2026-08-31, rig-verified with injected LAN latency — does not reproduce on a
 fast local machine).** `writeFocusWidget`'s draw-time poll
@@ -3819,7 +3825,8 @@ label, so two chained Cross Products cannot express it.
     multiply-mode same-origin vae paints the line as the ERROR it will
     become at queue time, BEFORE the queue: the owner's v0.57.0 mismatch
     would have been visible on the node. Refresh follows the §6.3
-    controller idiom (throttled redraw-driven recompute) — no polling
+    controller idiom (throttled redraw-driven recompute; a change inside the
+    500 ms interval is counted at its end, never dropped) — no polling
     timers of its own, no window listeners (§7.5).
   - **Execution toast (`eps-run-multiplier-count`, the TRUTH):** `run()`
     logs and `send_sync`s `{node, steps, pairs, total}` the moment it
