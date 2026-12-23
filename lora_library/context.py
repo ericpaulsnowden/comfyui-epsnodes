@@ -11,10 +11,11 @@ comfyui-photoshop-bridge's ``cpsb/context.py``.
 from __future__ import annotations
 
 import contextlib
+import errno
 import json
 import logging
 import os
-import tempfile
+import stat
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -538,6 +539,32 @@ def _replace_over_existing(tmp_name: str, path: Path, data: bytes) -> None:
             os.unlink(backup)
 
 
+def _open_temp_beside(path: Path) -> tuple[int, str]:
+    """An open, new temp file next to *path*, carrying the permissions the
+    target has (or, for a new file, the ordinary ones the umask gives). Not
+    ``mkstemp``: its private ``0600`` would replace the target's mode on every
+    save, locking other users out of a file on a share.
+
+    A target explicitly marked read-only is refused: ``os.replace`` needs only
+    the FOLDER to be writable, so it would overwrite it silently. Judged by the
+    mode bits, not ``os.access``, which network mounts answer unreliably.
+    """
+    try:
+        mode = stat.S_IMODE(os.stat(path).st_mode)
+    except FileNotFoundError:
+        mode = None
+    if mode is not None and not mode & 0o222:
+        raise PermissionError(errno.EACCES, "the file is read-only", str(path))
+    tmp_name = f"{path}.{os.urandom(4).hex()}.tmp"
+    fd = os.open(
+        tmp_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o666
+    )
+    if mode is not None:
+        with contextlib.suppress(OSError):  # a mount without permissions
+            os.chmod(tmp_name, mode)
+    return fd, tmp_name
+
+
 def _atomic_write_text(path: Path, text: str) -> None:
     """Write *text* to *path* via a same-directory temp file + ``os.replace``.
 
@@ -550,9 +577,7 @@ def _atomic_write_text(path: Path, text: str) -> None:
     tmp_name = ""
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp_name = tempfile.mkstemp(
-            dir=str(path.parent), prefix=path.name + ".", suffix=".tmp"
-        )
+        fd, tmp_name = _open_temp_beside(path)
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
             fh.write(text)
         try:

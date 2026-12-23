@@ -96,6 +96,7 @@ sibling was already offloaded.
 from __future__ import annotations
 
 import contextlib
+import errno
 import json
 import logging
 import ntpath
@@ -103,7 +104,7 @@ import os
 import posixpath
 import re
 import shutil
-import tempfile
+import stat
 import threading
 from collections import OrderedDict
 from pathlib import Path
@@ -184,6 +185,25 @@ def _replace_over_existing(tmp_name: str, path: Path, data: bytes) -> None:
             os.unlink(backup)
 
 
+def _open_temp_beside(path: Path) -> tuple[int, str]:
+    """Twin of ``lora_library.context._open_temp_beside`` (see there): keeps
+    the target's permissions and refuses a target marked read-only."""
+    try:
+        mode = stat.S_IMODE(os.stat(path).st_mode)
+    except FileNotFoundError:
+        mode = None
+    if mode is not None and not mode & 0o222:
+        raise PermissionError(errno.EACCES, "the file is read-only", str(path))
+    tmp_name = f"{path}.{os.urandom(4).hex()}.tmp"
+    fd = os.open(
+        tmp_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o666
+    )
+    if mode is not None:
+        with contextlib.suppress(OSError):  # a mount without permissions
+            os.chmod(tmp_name, mode)
+    return fd, tmp_name
+
+
 def _atomic_write_bytes(path: Path, data: bytes) -> None:
     """*data* to *path* via a same-directory temp file + ``os.replace``.
 
@@ -193,7 +213,7 @@ def _atomic_write_bytes(path: Path, data: bytes) -> None:
     docstring's family-separation note.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=path.name + ".", suffix=".tmp")
+    fd, tmp_name = _open_temp_beside(path)
     try:
         with os.fdopen(fd, "wb") as fh:
             fh.write(data)
