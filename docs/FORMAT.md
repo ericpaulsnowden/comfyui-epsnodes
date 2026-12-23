@@ -145,7 +145,9 @@ own bind address:
     `POST /lora_library/remote_dirs`. §7.2's "Share this folder with remote
     browsers" toggle is its one UI, and it appears only for a LOCAL viewer.
     Once ticked it stays visible, ticked, for exactly the folder in the list
-    (v0.110.31; it used to disappear, leaving no way to revoke).
+    (v0.110.31; it used to disappear, leaving no way to revoke). Unticking a
+    folder that sits inside another shared folder says it is still shared, and
+    through which one.
   - **Why not simply let remote reads through.** The `file` value arrives in
     the request, and the workflow that "chose" it lives in the browser — so
     the server cannot distinguish a path the host's workflow configured from
@@ -338,7 +340,9 @@ then takes the target's mode (`_open_temp_beside`, in both atomic writers).
 user of a share out of the notebook. A target with no write bit at all raises
 `PermissionError` before anything is written: `os.replace` needs only the
 FOLDER to be writable and would overwrite it silently. The check reads mode
-bits, never `os.access`, which network mounts answer unreliably.
+bits, never `os.access`, which network mounts answer unreliably. The temp, and
+the direct write used where no rename works, are CREATED with the target's
+mode, so a private file stays private on a mount that refuses `chmod`.
 
 **A failed save is a JSON 5xx.** Every save goes through
 `context._atomic_write_text`, which turns any `OSError` (read-only share →
@@ -3922,7 +3926,8 @@ refused against `m1_i1_t1` / `m2_i1_t1`. `_names_run` ignores the number of
 an axis that is one long; every longer axis must be named and must match, and
 an axis the set does not have at all is refused. In `paired` mode the same
 drop leaves ONE pair, and `p2` now runs image 2 (and mask 2) with the prompt
-that is left, where it used to run image 1. The estimator in
+that is left, where it used to run image 1; a number beyond the images is
+refused. The estimator in
 `cross_sweep.js` applies the same rule.
 
 ### §6.11 `EPSDistributor` (display: "EPS Distributor") — one in, N gated out
@@ -4022,7 +4027,9 @@ hand-bypassing groups. Roadmap: `research/roadmap-eps-distributor.md`.
     must never happen** — the same freeze §8 applies to class ids.
   - **Converges back to `Outputs`** (since v0.89.0). The visible count is
     derived on every pass as `max(Outputs, highest wired + 1)`, so unplugging
-    takes the grown sockets away again. `Outputs` is only ever written by the
+    takes the grown sockets away again, down to the last output the user has
+    renamed or switched off: that stays, since its name and off state live on
+    it. Only a hand-lowered `Outputs` removes one of those. `Outputs` is only ever written by the
     user: growth never stores a count, and the refuse-if-wired clamp below
     writes the property only when the user edits it by hand (v0.110.31; it
     used to fire on ordinary wiring too, storing 4 as soon as `out_4` was
