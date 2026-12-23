@@ -530,6 +530,20 @@ out.basenames = [
     out.focusId = { unfocused, focused, outOfBounds }
   }
 
+  // One frame, then more: core enlarges a lone image by itself
+  // (`renderPreview`: `imageIndex = 0`), which is not the user's choice.
+  {
+    const { node, modeWidget, focusWidget } = makeGridNode(110, { mode: 'Emit' })
+    grid.setNodeImagesFromRefs(node, [R3('a.png')])
+    node.imageIndex = 0
+    grid.syncFocusFromView(node)
+    const alone = { focus: focusWidget.value, label: modeWidget.label ?? null }
+    grid.setNodeImagesFromRefs(node, [R3('a.png'), R3('b.png')])
+    grid.restoreFocusedView(node)
+    grid.syncFocusFromView(node)
+    out.focusLoneFrame = { alone, focus: focusWidget.value, index: node.imageIndex }
+  }
+
   // syncFocusFromView: writes the widget + fires its callback on a REAL
   // change, no-ops (no re-fire) when the resolved value hasn't changed.
   {
@@ -554,7 +568,7 @@ out.basenames = [
   // actually change what a Run does -- Emit mode AND a resolved focus.
   {
     const { node, modeWidget } = makeGridNode(103, { mode: 'Emit' })
-    node.images = [R3('a.png')]
+    node.images = [R3('a.png'), R3('b.png')]
     node.imageIndex = 0
     grid.syncFocusFromView(node)
     const emitFocused = modeWidget.label ?? null
@@ -610,6 +624,15 @@ out.basenames = [
     node3.imageIndex = 1
     grid.restoreFocusedView(node3)
     const untouched = node3.imageIndex
+
+    // An old save with its only frame "focused": forgotten on load, with no
+    // draw hook (Nodes 2.0), so a second frame does not bring it back.
+    const { node: lone, focusWidget: loneWidget } = makeGridNode(109, { focusValue: 'a.png' })
+    grid.setNodeImagesFromRefs(lone, [R3('a.png')])
+    grid.restoreFocusedView(lone)
+    grid.setNodeImagesFromRefs(lone, [R3('a.png'), R3('b.png')])
+    grid.restoreFocusedView(lone)
+    out.loneSavedFocus = { focus: loneWidget.value, index: lone.imageIndex }
 
     // An empty focus value (the common case -- nothing was ever focused) is
     // a pure no-op.
@@ -681,6 +704,16 @@ out.basenames = [
     node.imageIndex = 2
     const second = grid.adoptPreservedOutputs(node)
     const untouchedIndex = node.imageIndex
+
+    // Core puts a COPY of its output snapshot back when an undo's load ends,
+    // after the first draw: same frames, new array -> ours goes back in.
+    app.nodeOutputs['110'] = { images: [R3('a.png'), R3('b.png'), R3('c.png')] }
+    grid.adoptPreservedOutputs(node)
+    out.restoredCopy = { rerender: coreWouldRerender(node), index: node.imageIndex }
+    // Different frames are a real change: left for core to show.
+    app.nodeOutputs['110'] = { images: [R3('a.png'), R3('new.png'), R3('c.png')] }
+    grid.adoptPreservedOutputs(node)
+    out.changedFrames = { rerender: coreWouldRerender(node) }
 
     // Nothing preserved (a fresh page load) -> nothing to adopt, and no
     // settle either -- the clearing guard keeps holding for `/list`.
@@ -1840,6 +1873,15 @@ def test_sync_focus_from_view_hints_only_in_emit_mode_with_a_resolved_focus(
     assert hint["emitUnfocused"] is None
 
 
+def test_a_lone_frame_is_never_recorded_as_focused(grid_api: dict) -> None:
+    """Otherwise the first collected frame stays focused as more arrive and
+    Emit sends only that one."""
+    lone = grid_api["focusLoneFrame"]
+    assert lone["alone"] == {"focus": "", "label": None}
+    assert lone["focus"] == ""
+    assert lone["index"] is None
+
+
 def test_delete_of_the_focused_tile_clears_the_focus_widget_too(grid_api: dict) -> None:
     """No delete-specific code writes the widget -- `setNodeImagesFromRefs`
     already resets `imageIndex` to `null` on any content change (M5,
@@ -2008,6 +2050,15 @@ def test_write_focus_widget_guard_reads_only_this_files_settle() -> None:
     assert "Array.isArray(node.images)" not in body
     # The undo step is captured AFTER the value and its callback land.
     assert body.index("widget.callback(value") < body.index("captureUndoStep()")
+
+
+def test_an_old_saves_lone_focused_frame_is_forgotten_without_a_draw(grid_api: dict) -> None:
+    assert grid_api["loneSavedFocus"] == {"focus": "", "index": None}
+
+
+def test_cores_late_copy_of_the_same_frames_keeps_the_enlarged_one(grid_api: dict) -> None:
+    assert grid_api["restoredCopy"] == {"rerender": False, "index": 2}
+    assert grid_api["changedFrames"] == {"rerender": True}
 
 
 def test_adopt_runs_first_in_the_outermost_draw_wrap() -> None:

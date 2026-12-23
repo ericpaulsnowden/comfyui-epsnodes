@@ -186,7 +186,7 @@ def test_double_click_opens_an_inline_rename_on_the_row(source: str) -> None:
     """The owner's expectation #1, literally: the editor opens AT the row.
     Focusing the far-away name field instead is the FALLBACK, kept only for
     when no row is rendered to edit (a collapsed category's entry)."""
-    block = source.split("function onEntryDoubleClick(state, event, name)", 1)[1]
+    block = source.split("function onEntryDoubleTap(state, name)", 1)[1]
     block = block.split("\n// ---", 1)[0]
     assert "beginInlineRename(state, 'entry', name)" in block
     assert "focusNameField(state)" in block, "the fallback must survive"
@@ -427,13 +427,11 @@ def test_teardown_cancels_the_deferred_attach_load(source: str) -> None:
 def test_double_click_rename_restores_the_pre_pair_collapse_state(source: str) -> None:
     """Since the 2026-07-29 rule the FIRST tap on a not-yet-active header
     only selects/expands and the SECOND toggles -- so the two taps that
-    precede a dblclick leave the header COLLAPSED and the rename editor
+    precede a double-click leave the header COLLAPSED and the rename editor
     opened on a header whose entries had just vanished: the exact symptom
     that rule exists to prevent. The dblclick handler now puts the collapse
     state back to what it was before the first tap of the pair."""
-    header = source.split("function buildCategoryHeaderRow(state, category)", 1)[1]
-    header = header.split("\n}\n", 1)[0]
-    dbl = header.split("headerEl.addEventListener('dblclick'", 1)[1].split("})", 1)[0]
+    dbl = source.split("function onCategoryDoubleTap(state, category)", 1)[1].split("\n}\n", 1)[0]
     assert "restoreCategoryCollapseAfterDoubleClick(state, category)" in dbl
     assert dbl.index("restoreCategoryCollapseAfterDoubleClick") < dbl.index(
         "beginInlineRename(state, 'category', category)"

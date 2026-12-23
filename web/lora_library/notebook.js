@@ -114,7 +114,7 @@
  * v0.10.0 shipped an inline rename, it was reported not working, and v0.12.0
  * REMOVED it in favour of the name field alone rather than root-causing it —
  * which is why the same request arrived a second time. See
- * onEntryDoubleClick()'s history note for the two structural reasons that
+ * onEntryDoubleTap()'s history note for the two structural reasons that
  * original was fragile and how the new one addresses each.
  *
  * Rename via the editor's name field (FORMAT.md §7.2 amendment, owner ask
@@ -470,7 +470,7 @@
 import * as api from './api.js'
 import { entryMatchesSearch, searchHaystack, searchWords } from './search.js'
 import { chainHook, el, findWidget, installMinWidth } from './panel_helpers.js'
-import { isGroupNameInput, groupNameFromInput, parseCollapsedGroups } from './group_helpers.js'
+import { createDoubleTap, isGroupNameInput, groupNameFromInput, parseCollapsedGroups } from './group_helpers.js'
 
 /** FORMAT.md §6.1 — frozen once shipped. */
 const NODE_CLASS = 'LoraLibraryNotebook'
@@ -1400,6 +1400,7 @@ function createState(node, fileWidget, entryWidget, pinnedWidget = null, draftsW
     // of a would-be double-click pair -- {category, collapsed, at}; see
     // onCategoryPointerDown() and the header's dblclick handler.
     categoryTapMemo: null,
+    isDoubleTap: createDoubleTap(),
     // Selection model (§6.1/§7.2): `selection` is the ordered list of
     // selected entry names — exactly what gets newline-joined into the
     // `entry` widget. `activeName` is the most-recently-clicked selected
@@ -2071,12 +2072,20 @@ function updateShareToggle(state) {
   const folder = parentDirOf(fullPath)
   // A remote viewer gets no control (it could not use it) — just the note
   // above, plus whatever §2 error the request itself reported.
-  const offer = state.isLocal !== false && fullPath && folder && !reachable
+  // Also shown, ticked, for a folder this toggle itself shared: that is the
+  // only place in the UI the access can be taken away again. A folder that is
+  // reachable some other way (inside the library, or under a shared parent)
+  // has nothing here to revoke.
+  const shared = !pathIsInsideAny(fullPath, [state.libraryDir].filter(Boolean)) &&
+    (state.remoteDirs || []).some((dir) => String(dir).replace(/[/\\]+$/, '') === folder)
+  const offer = state.isLocal !== false && fullPath && folder && (shared || !reachable)
   wrap.style.display = offer ? '' : 'none'
   if (!offer) return
-  state.shareToggleEl.checked = false
+  state.shareToggleEl.checked = shared
   state.shareToggleLabelEl.textContent = 'Share this folder with remote browsers'
-  state.shareToggleLabelEl.title =
+  state.shareToggleLabelEl.title = shared
+    ? `Browsers on other machines can open notebooks in ${folder}. Untick to stop that.`
+    :
     `Lets a browser on another machine open notebooks in ${folder}. ` +
     'Without this, opening this workflow from another machine reports that ' +
     'the file is outside the shared library folder. Only this machine can ' +
@@ -2093,11 +2102,19 @@ async function onShareToggleChange(state) {
     await api.postJson('/lora_library/remote_dirs', { dir: folder, allow })
     invalidateConfigCache()
     await refreshRemoteGating(state)
+    // Unticking removes this folder's own entry; a shared folder ABOVE it
+    // still lets other machines in, and saying "stopped" would be false.
+    const parent = allow
+      ? null
+      : (state.remoteDirs || []).find((dir) => pathIsInsideAny(state.resolvedFile, [dir]))
     setStatus(
       state,
       allow
         ? `Shared ${folder} — this notebook can now be opened from another machine.`
-        : `Stopped sharing ${folder}.`
+        : parent
+          ? `Still shared: other machines reach ${folder} through ${parent}, which is shared too. ` +
+            'To stop that, open a notebook in that folder and untick it there.'
+          : `Stopped sharing ${folder}.`
     )
   } catch (error) {
     api.warn('could not update the remote allow-list', error)
@@ -3892,7 +3909,7 @@ function renderList(state) {
   // Rename in place (owner ask 2026-07-29): an open editor has to survive the
   // rebuild above. This is what makes a poll refresh / late fetch / collapse
   // toggle invisible to someone mid-rename, and it is the specific failure
-  // that sank the v0.10.0 inline rename — see onEntryDoubleClick's history
+  // that sank the v0.10.0 inline rename — see onEntryDoubleTap's history
   // note. Last, so the editor mounts onto the final rows.
   restoreInlineRename(state)
 
@@ -3902,7 +3919,7 @@ function renderList(state) {
 
 /** The normal (non-renaming) row: click/ctrl/shift-click selection,
  * pointer-drag reorder (onEntryPointerDown below), double-click to rename
- * (onEntryDoubleClick, in the "Rename" section further down). */
+ * (onEntryDoubleTap, in the "Rename" section further down). */
 function buildEntryRow(state, entry) {
   const selected = isSelected(state, entry.name)
   const active = entry.name === state.activeName
@@ -3920,7 +3937,6 @@ function buildEntryRow(state, entry) {
   // the row's text (which is the input's, not the name's, while editing).
   row.__llnbName = entry.name
   row.addEventListener('pointerdown', (event) => onEntryPointerDown(state, event, entry.name))
-  row.addEventListener('dblclick', (event) => onEntryDoubleClick(state, event, entry.name))
   row.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter' && event.key !== ' ') return
     event.preventDefault()
@@ -4035,29 +4051,6 @@ function buildCategoryHeaderRow(state, category) {
     // exactly like controller.js's _buildCategoryHeader() target check.
     if (event.target === deleteBtn) return
     onCategoryPointerDown(state, event, category)
-  })
-  headerEl.addEventListener('dblclick', (event) => {
-    // Same reasoning as the pointerdown guard above: a fast double-click
-    // that lands on the ✕ must arm/confirm the delete, never open the
-    // rename editor underneath it.
-    if (event.target === deleteBtn) return
-    // Two quick Option-clicks are close-all then open-all, never a rename.
-    if (event.altKey) return
-    event.preventDefault()
-    event.stopPropagation()
-    state.drag?.cleanup?.()
-    state.drag = null
-    // Rename in place (owner ask 2026-07-29) — same gesture as an entry row.
-    // v0.68.1: the two taps that precede this do NOT net to zero on a header
-    // that wasn't active yet -- since the 2026-07-29 rule the first tap only
-    // selects/expands and the SECOND toggles, so the rename editor opened on
-    // a freshly COLLAPSED header: every entry vanished, the very symptom
-    // that rule exists to prevent (the old comment here assumed the pre-rule
-    // toggle/toggle pair). Put the collapse state back to what it was before
-    // the first tap (noted in onCategoryPointerDown), then open the editor
-    // on the freshly rendered row.
-    restoreCategoryCollapseAfterDoubleClick(state, category)
-    if (!beginInlineRename(state, 'category', category)) focusNameField(state)
   })
   headerEl.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter' && event.key !== ' ') return
@@ -4429,6 +4422,8 @@ function onEntryPointerDown(state, event, name) {
     detach()
     if (drag.active) {
       finishDrag(state, drag)
+    } else if (!drag.modifiers.shiftKey && !drag.modifiers.toggleKey && state.isDoubleTap(`entry:${name}`)) {
+      onEntryDoubleTap(state, name)
     } else {
       handleEntryClick(state, name, drag.modifiers)
     }
@@ -5134,6 +5129,8 @@ function onCategoryPointerDown(state, event, category) {
       finishDrag(state, drag)
     } else if (drag.altKey || upEvent.altKey) {
       setAllCategoriesCollapse(state, category)
+    } else if (state.isDoubleTap(`category:${category}`)) {
+      onCategoryDoubleTap(state, category)
     } else {
       toggleCategoryCollapse(state, category)
       selectCategory(state, category).catch((error) => api.warn('select category failed', error))
@@ -5182,7 +5179,7 @@ function onCategoryPointerDown(state, event, category) {
 
 /** Focuses (+selects) the name field, unless there's nothing loaded into
  * it yet (disabled — see resetEditorDom()/populateEditor()). Still the
- * fallback when an inline rename can't open (see onEntryDoubleClick). */
+ * fallback when an inline rename can't open (see onEntryDoubleTap). */
 function focusNameField(state) {
   if (!state.nameFieldEl || state.nameFieldEl.disabled) return
   state.nameFieldEl.focus()
@@ -5214,17 +5211,17 @@ function focusNameField(state) {
  *     from the same pointer sequence must not survive, and the row's own
  *     pointerdown handler must not re-arm a drag from inside the input.
  */
-function onEntryDoubleClick(state, event, name) {
-  event.preventDefault()
-  event.stopPropagation()
+function onEntryDoubleTap(state, name) {
   if (pinnedRefuse(state)) return // M3: no rename while pinned
-  // Belt-and-suspenders: a real drag can't produce a dblclick (a drag
-  // commits via finishDrag()/pointerup, never a click), but a stray
-  // in-flight drag object from some other pointer sequence should never
-  // survive past this point.
-  state.drag?.cleanup?.()
-  state.drag = null
   if (!beginInlineRename(state, 'entry', name)) focusNameField(state)
+}
+
+/** The header's half: the first tap may have expanded or collapsed the group,
+ * so put that back to what it was before the pair (noted in
+ * onCategoryPointerDown), then open the editor on the freshly rendered row. */
+function onCategoryDoubleTap(state, category) {
+  restoreCategoryCollapseAfterDoubleClick(state, category)
+  if (!beginInlineRename(state, 'category', category)) focusNameField(state)
 }
 
 // ---------------------------------------------------------------------------
@@ -6205,7 +6202,7 @@ async function performSave(state, { force = false } = {}) {
       })
     } else {
       api.warn('failed to save notebook entry', error)
-      setStatus(state, `Save failed: ${error.message}`)
+      reportSaveFailure(state, error)
     }
   }
 }
@@ -6323,7 +6320,7 @@ async function performSaveCategory(state, { force = false } = {}) {
       })
     } else {
       api.warn('failed to save category description', error)
-      setStatus(state, `Save failed: ${error.message}`)
+      reportSaveFailure(state, error)
     }
   }
 }
@@ -7149,6 +7146,13 @@ function toast(severity, summary, detail) {
     warn: api.warn,
     fallback: () => api.warn(`${summary}: ${detail}`)
   })
+}
+
+/** A save the server could not write: the status strip truncates a long path,
+ * and a lost save is exactly the "unmissable" case toast()'s doc describes. */
+function reportSaveFailure(state, error) {
+  setStatus(state, `Save failed: ${error.message}`)
+  toast('error', 'Save failed', error.message)
 }
 
 function clearConflict(state) {

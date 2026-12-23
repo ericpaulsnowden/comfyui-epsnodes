@@ -58,13 +58,20 @@ def test_every_section_panel_uses_the_shared_helper(panel: str) -> None:
     assert "api.sectionHeaderTitle(category)" in source
 
 
-@pytest.mark.parametrize("panel", ("notebook.js", "controller.js", "universal_controller.js"))
-def test_option_double_click_never_opens_rename(panel: str) -> None:
-    source = (LORA / panel).read_text(encoding="utf-8")
-    blocks = [b[:2000] for b in source.split("addEventListener('dblclick', (event) => {")[1:]]
-    header_blocks = [
-        b for b in blocks if "CategoryRename(" in b or "beginInlineRename(state, 'category'" in b
-    ]
+def test_option_double_click_never_opens_rename() -> None:
+    """Two quick Option-clicks are close-all then open-all. The Universal
+    Controller gets a real `dblclick`; the other two count taps themselves."""
+    universal = (LORA / "universal_controller.js").read_text(encoding="utf-8")
+    blocks = [b[:2000] for b in universal.split("addEventListener('dblclick', (event) => {")[1:]]
+    header_blocks = [b for b in blocks if "CategoryRename(" in b]
     assert header_blocks, "section-header dblclick handler not found"
     for block in header_blocks:
         assert "if (event.altKey) return" in block
+
+    notebook = (LORA / "notebook.js").read_text(encoding="utf-8")
+    option = notebook.index("} else if (drag.altKey || upEvent.altKey) {")
+    assert option < notebook.index("} else if (state.isDoubleTap(`category:${category}`)) {")
+
+    controller = (LORA / "controller.js").read_text(encoding="utf-8")
+    assert "const all = drag.altKey || upEvent.altKey" in controller
+    assert "const rename = !all && this._isDoubleTap(drag.category)" in controller

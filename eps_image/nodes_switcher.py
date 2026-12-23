@@ -213,6 +213,10 @@ DEFAULT_TOGGLES = "{}"
 #: never the calling class's prefix.
 _SWITCHER_SLOT_PATTERNS: dict[str, re.Pattern[str]] = {}
 
+#: class id -> (its row partner's slot pattern, its row prefix): `mask_2` and
+#: `model_2_low` have no toggle of their own, row 2's decides.
+_SWITCHER_PARTNER_ROWS: dict[str, tuple[re.Pattern[str], str]] = {}
+
 
 def _unwrap_hidden(value: Any) -> Any:
     """Undo ``INPUT_IS_LIST``'s wrapping of a hidden input.
@@ -367,6 +371,23 @@ def _switcher_is_statically_all_off(node: dict) -> bool:
         if pattern.fullmatch(key) and isinstance(value, (list, tuple)) and len(value) == 2
     ]
     return all(toggle_map.get(key, True) is False for key in wired)
+
+
+def is_switched_off_row(node: dict, input_name: str) -> bool:
+    """True when *input_name* of the prompt entry *node* is a switcher row its
+    own ``toggles`` turns off -- a wire into it carries nothing this run."""
+    class_type = str(node.get("class_type") or "")
+    row = input_name
+    if class_type in _SWITCHER_PARTNER_ROWS:
+        partner_pattern, prefix = _SWITCHER_PARTNER_ROWS[class_type]
+        partner = partner_pattern.fullmatch(input_name)
+        if partner:
+            row = f"{prefix}_{partner[1]}"
+    pattern = _SWITCHER_SLOT_PATTERNS.get(class_type)
+    if pattern is None or not pattern.fullmatch(row):
+        return False
+    toggles = node["inputs"].get("toggles", DEFAULT_TOGGLES)
+    return isinstance(toggles, str) and _parse_toggles(toggles).get(row, True) is False
 
 
 #: ``EPSCheckpointSwitcher``'s class id (eps_image/nodes_checkpoint_switcher.py)
@@ -715,6 +736,8 @@ def _make_switcher_ns(
             pattern, io_type, input_tooltip, extra_specs=extra
         )
     _SWITCHER_SLOT_PATTERNS[class_id] = pattern
+    if partner is not None:
+        _SWITCHER_PARTNER_ROWS[class_id] = (partner.pattern, prefix)
 
     def partner_key_of(index: int) -> str:
         """Row *index*'s partner slot name (``model_3_low`` / ``mask_3``)."""

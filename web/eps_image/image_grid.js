@@ -1217,7 +1217,10 @@ async function ensureUniqueUuid(node, { allowCollisionMint }) {
       error
     )
   }
-  await scheduleRefresh(node)
+  // Forced: configure()'s own refresh already listed the NEW uuid while it was
+  // still empty, and the settle window would swallow this one, leaving the
+  // copy without tiles until a reload.
+  await scheduleRefresh(node, { force: true })
 }
 
 // ---------------------------------------------------------------------------
@@ -2290,10 +2293,16 @@ function installFocusedFullResSwap(node) {
  * array `node.imgs`' thumbnails were built from (`setNodeImagesFromRefs`,
  * both `refs.map(...)`-built together, same length/order by construction),
  * so this never needs to touch `node.imgs` itself. Pure; exported for tests.
+ *
+ * A buffer of ONE frame is never focused: core's `renderPreview` sets
+ * `imageIndex = 0` by itself whenever there is a single image, so the index
+ * says nothing about what the user wants. Recording it kept the first
+ * collected frame focused after more arrived, and Emit then sent only that
+ * one (seen live 2026-12-22, `Collect only` from an empty grid).
  */
 export function currentFocusedFrameId(node) {
   const index = node.imageIndex
-  if (index == null || !Array.isArray(node.images)) return ''
+  if (index == null || !Array.isArray(node.images) || node.images.length < 2) return ''
   const ref = node.images[index]
   return ref && typeof ref.filename === 'string' ? ref.filename : ''
 }
@@ -2478,16 +2487,32 @@ export function syncFocusFromView(node) {
  * frame added from another machine, is reconciled by it exactly as before
  * (`setNodeImagesFromRefs`' content check). Same locator rule as
  * `syncCoreOutputStore` -- root-graph nodes only; a subgraph grid keeps
- * core's rendering. Only ever acts on a node this file has not settled
- * yet, so it is a cheap flag read on every later draw. Returns whether it
- * adopted anything; exported for tests.
+ * core's rendering. Returns whether it adopted anything; exported for tests.
+ *
+ * Once settled it still guards that identity on every draw: core replaces
+ * the whole output store with a COPY of its snapshot when the load ends
+ * (`ChangeTracker.restore()`), which can land after the first draw. Same
+ * frames in a new array is that copy, so ours is put back; different frames
+ * are a real change and stay core's/`installExecutedMerge`'s business.
  */
 export function adoptPreservedOutputs(node) {
-  if (!node || node.__epsGridBufferSettled) return false
+  if (!node) return false
   if (!node.graph || !app?.graph || node.graph !== app.graph) return false
   const entry = app.nodeOutputs?.[String(node.id)]
   const refs = entry && Array.isArray(entry.images) ? entry.images : null
   if (!refs || !refs.length) return false
+  if (node.__epsGridBufferSettled) {
+    const shown = node.images
+    if (
+      refs !== shown &&
+      Array.isArray(shown) &&
+      shown.length === refs.length &&
+      refs.every((ref, i) => refKey(ref) === refKey(shown[i]))
+    ) {
+      syncCoreOutputStore(node, shown)
+    }
+    return false
+  }
   setNodeImagesFromRefs(node, refs)
   restoreFocusedView(node)
   return true
@@ -4181,7 +4206,11 @@ export function restoreFocusedView(node) {
   if (!focusValue) return
   const refs = Array.isArray(node.images) ? node.images : []
   const index = refs.findIndex((ref) => ref && ref.filename === focusValue)
-  if (index >= 0) node.imageIndex = index
+  if (index < 0) return
+  // One frame is never "focused" (currentFocusedFrameId's rule). Dropped here
+  // too: Nodes 2.0 never runs the draw hook that would clear an old save's.
+  if (refs.length < 2) writeFocusWidget(node, '')
+  else node.imageIndex = index
 }
 
 /**

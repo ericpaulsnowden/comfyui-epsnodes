@@ -94,7 +94,11 @@ import logging
 import re
 from typing import Any, ClassVar
 
-from .nodes_switcher import inputs_fed_by_an_all_off_switcher, wired_input_names
+from .nodes_switcher import (
+    inputs_fed_by_an_all_off_switcher,
+    is_switched_off_row,
+    wired_input_names,
+)
 
 logger = logging.getLogger("eps_image")
 
@@ -173,13 +177,39 @@ def _unwrap_hidden(value: Any) -> Any:
     return value
 
 
+#: A whole ``solo_run`` token, and its (axis letter, 1-based index) parts.
+_SOLO_TOKEN_RE = re.compile(r"(?:m\d+_)?(?:v\d+_)?(?:i\d+_)?[tp]\d+")
+_TOKEN_PART_RE = re.compile(r"([mvitp])(\d+)")
+
+
+def _names_run(solo: str, token: str, axis_lengths: dict[str, int]) -> bool:
+    """Whether *solo* names the run *token* of a set that was NARROWED since.
+
+    A dropped EPS Save Image file carries the run's original coordinate
+    (``m2_i1_t3``) and a Notebook pinned to that run's one prompt, so the text
+    axis is now one long and the same run is ``m2_i1_t1``. An axis of length 1
+    has nothing left to choose, so its number is ignored; every longer axis
+    must be named and must match, and an axis this set does not have at all is
+    a different set. *axis_lengths* is keyed by token letter.
+    """
+    wanted = dict(_TOKEN_PART_RE.findall(solo))
+    if not _SOLO_TOKEN_RE.fullmatch(solo) or not wanted.keys() <= axis_lengths.keys():
+        return False
+    return all(
+        wanted.get(axis) == number
+        for axis, number in _TOKEN_PART_RE.findall(token)
+        if axis_lengths[axis] > 1
+    )
+
+
 def _consumed_output_slots(prompt: Any, unique_id: Any) -> set[int]:
     """Which of THIS node's output slots some other node in *prompt*
     consumes -- the same PROMPT-scan technique ``nodes_switcher``'s
     ``_slots_fed_by_an_empty_switcher`` uses, pointed the other way
     (consumers of us, rather than our upstreams). A link reference in a
     prompt is a two-element ``[origin_id, origin_slot]`` list; origin ids
-    compare as strings (API prompts key nodes by string). Malformed or
+    compare as strings (API prompts key nodes by string). A wire into a
+    switched-off switcher row does not consume anything. Malformed or
     missing *prompt*/*unique_id* (direct callers, tests, old servers)
     degrades to "nothing known consumed" -- the v0.51.0 guard built on
     this then simply stays out of the way.
@@ -192,12 +222,13 @@ def _consumed_output_slots(prompt: Any, unique_id: Any) -> set[int]:
         inputs = node.get("inputs") if isinstance(node, dict) else None
         if not isinstance(inputs, dict):
             continue
-        for value in inputs.values():
+        for name, value in inputs.items():
             if (
                 isinstance(value, (list, tuple))
                 and len(value) == 2
                 and str(value[0]) == uid
                 and isinstance(value[1], int)
+                and not is_switched_off_row(node, name)
             ):
                 consumed.add(value[1])
     return consumed
@@ -941,6 +972,8 @@ class EPSCrossSweep:
         # the mask output picks this run's mask by it, so a mask follows its
         # image through either pair mode and through the solo filter.
         pair_rows: list[tuple[Any, Any, str, str, int | None]]
+        solo = str(_unwrap_scalar(solo_run, "") or "").strip()
+        solo_pair = None  # paired mode's `p` number, when solo names one
         if text_only:
             pair_rows = [
                 (None, texts[p], names[p] if p < len(names) else "", f"t{p + 1}", None)
@@ -954,7 +987,15 @@ class EPSCrossSweep:
             ]
         else:
             pairs = min(len(images), len(texts))
-            if len(images) != len(texts):
+            rows = [(p, p, p) for p in range(pairs)]  # token, image, text index
+            # `p3` against a set whose other list was narrowed to one entry (a
+            # dropped image pins the Notebook to its own prompt): that run
+            # used image 3 with the one prompt left, never image 1.
+            solo_pair = re.fullmatch(r"(?:m\d+_)?(?:v\d+_)?p(\d+)", solo)
+            p = int(solo_pair[1]) - 1 if solo_pair else 0
+            if pairs == 1 and 0 < p < max(len(images), len(texts)):
+                rows = [(p, min(p, len(images) - 1), min(p, len(texts) - 1))]
+            elif len(images) != len(texts):
                 logger.warning(
                     "EPS Run Multiplier: pair-side lists disagree (image=%d, text=%d) "
                     "-- using the first %d pair(s). Wire image and text from "
@@ -963,8 +1004,8 @@ class EPSCrossSweep:
                     len(images), len(texts), pairs,
                 )
             pair_rows = [
-                (images[p], texts[p], names[p] if p < len(names) else "", f"p{p + 1}", p)
-                for p in range(pairs)
+                (images[i], texts[t], names[t] if t < len(names) else "", f"p{p + 1}", i)
+                for p, i, t in rows
             ]
 
         if steps == 0 or not pair_rows:
@@ -1030,7 +1071,6 @@ class EPSCrossSweep:
             parts.append(ptoken)
             return "_".join(parts)
 
-        solo = str(_unwrap_scalar(solo_run, "") or "").strip()
         emission: list[tuple[int, int, int, int, tuple[Any, Any, str, str], str]] = []
         for s in range(steps):
             if sweep_multiply and vae_axis_len > 1:
@@ -1038,16 +1078,30 @@ class EPSCrossSweep:
             else:
                 a1_idx = v_idx = s
             for p, row in enumerate(pair_rows):
-                token = _run_token(a1_idx, v_idx, row[3])
-                if solo and token != solo:
-                    continue
-                emission.append((s, a1_idx, v_idx, p, row, token))
+                emission.append((s, a1_idx, v_idx, p, row, _run_token(a1_idx, v_idx, row[3])))
+        if solo:
+            axis_lengths = {"m": steps // vae_axis_len} if sweep_wired else {}
+            if sweep_wired and sweep_multiply:
+                axis_lengths["v"] = vae_axis_len
+            if text_only:
+                axis_lengths["t"] = len(texts)
+            elif multiply:
+                axis_lengths |= {"i": len(images), "t": len(texts)}
+            else:
+                # one pair left out of several images (or texts): a `p` number
+                # beyond them all names nothing, it is not "the only one"
+                axis_lengths["p"] = (
+                    max(len(images), len(texts)) if len(pair_rows) == 1 else len(pair_rows)
+                )
+            emission = [run for run in emission if run[5] == solo] or [
+                run for run in emission if _names_run(solo, run[5], axis_lengths)
+            ]
         if solo and not emission:
             # unsoloed_total is the size of the set solo_run is being matched
             # AGAINST -- steps * pairs with solo ignored -- never the length
             # of `emission` above, which is 0 in this branch by definition.
             unsoloed_total = steps * len(pair_rows)
-            if unsoloed_total == 1:
+            if unsoloed_total == 1 and not (solo_pair and axis_lengths["p"] > 1):
                 # Owner report (2026-09-02): "drop in an image that was
                 # created using the eps nodes, and has a 'solo run' in the
                 # run multiplier... loads properly but the first run

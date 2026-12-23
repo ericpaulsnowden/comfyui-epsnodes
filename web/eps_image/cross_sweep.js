@@ -19,7 +19,8 @@
  *    disagreement or a multiply-mode same-origin vae paints the line as the
  *    ERROR it will become at queue time, BEFORE the queue. Refresh follows
  *    the §6.3 controller idiom through ONE `READOUT_MIN_INTERVAL_MS`
- *    throttle riding the chained triggers (`chainHook` -> `maybeRecompute`): the
+ *    throttle (with one trailing pass, so the last change always counts)
+ *    riding the chained triggers (`chainHook` -> `maybeRecompute`): the
  *    `onDrawForeground` wrap as the litegraph catch-all -- which NEVER
  *    fires under the Vue ("New node design") renderer, where the project
  *    rule is no canvas drawing at all -- plus triggers that exist in BOTH
@@ -1517,21 +1518,28 @@ function estimateInner(snapshot, nodeId, path) {
     // stays the referee either way; a bad token fails the queue loudly
     // in its first seconds.)
     if (!result.atLeast) {
+      // `_names_run`'s rule: an axis of length 1 (a dropped image's pinned
+      // prompt) has nothing to choose, so its number is ignored; a longer
+      // one must be named and in range, and an axis this set does not have
+      // is a different set. A set of one run takes any token.
       const vaeAxisLen = sweepMultiply && vae ? Math.max(vae.count, 1) : 1
-      const hasVFrag = sweepWired && sweepMultiply && vaeAxisLen > 1
-      const sweepPart = sweepWired ? (hasVFrag ? 'm(\\d+)_v(\\d+)_' : 'm(\\d+)_') : ''
-      const pairPart = !imageSrc ? 't(\\d+)' : pairMultiply ? 'i(\\d+)_t(\\d+)' : 'p(\\d+)'
-      const match = new RegExp(`^${sweepPart}${pairPart}$`).exec(soloRaw)
-      const bounds = []
-      if (sweepWired) {
-        bounds.push(steps / vaeAxisLen) // axis1 length (steps = axis1 x vae)
-        if (hasVFrag) bounds.push(vaeAxisLen)
-      }
-      if (imageSrc && pairMultiply) bounds.push(imageSrc.count, textSrc.count)
-      else bounds.push(pairs)
-      const bad =
-        !match || match.slice(1).some((n, i) => Number(n) < 1 || Number(n) > bounds[i])
-      if (bad) {
+      const lengths = sweepWired ? { m: steps / vaeAxisLen } : {}
+      if (sweepWired && sweepMultiply) lengths.v = vaeAxisLen
+      if (!imageSrc) lengths.t = textSrc.count
+      else if (pairMultiply) Object.assign(lengths, { i: imageSrc.count, t: textSrc.count })
+      // (one pair left of several images: `p` still has to name one of them)
+      else lengths.p = pairs === 1 ? Math.max(imageSrc.count, textSrc.count) : pairs
+      const wellFormed = /^(m\d+_)?(v\d+_)?(i\d+_)?[tp]\d+$/.test(soloRaw)
+      const wanted = Object.fromEntries(
+        [...soloRaw.matchAll(/([mvitp])(\d+)/g)].map(([, axis, n]) => [axis, Number(n)])
+      )
+      const named =
+        Object.keys(wanted).every((axis) => axis in lengths) &&
+        Object.entries(lengths).every(
+          ([axis, length]) => length <= 1 || (wanted[axis] >= 1 && wanted[axis] <= length)
+        )
+      const namesAPair = lengths.p > 1 && 'p' in wanted
+      if ((result.total > 1 || namesAPair) && !(wellFormed && named)) {
         result.error = `solo_run "${soloRaw}" matches none of the ${result.total} runs — the queue will fail`
         return result
       }
@@ -2001,11 +2009,25 @@ function sizeToContent(state) {
 
 /** The §6.3 throttle: at most one recompute per READOUT_MIN_INTERVAL_MS,
  * shared by ALL of the refresh triggers below (controller.js
- * `_heartbeat()`). */
+ * `_heartbeat()`). A trigger inside the interval is DEFERRED to its end, not
+ * dropped: the last change (a switcher row ticked right after another
+ * repaint) would otherwise never be counted until the next redraw. */
 function maybeRecompute(state) {
-  const now = Date.now()
-  if (now - state.lastStamp < READOUT_MIN_INTERVAL_MS) return
-  state.lastStamp = now
+  if (state.trailingTimer) return
+  const wait = state.lastStamp + READOUT_MIN_INTERVAL_MS - Date.now()
+  if (wait > 0) {
+    state.trailingTimer = setTimeout(() => {
+      state.trailingTimer = null
+      state.lastStamp = Date.now()
+      try {
+        recompute(state)
+      } catch (error) {
+        warn('run-count recompute failed', error)
+      }
+    }, wait)
+    return
+  }
+  state.lastStamp = Date.now()
   recompute(state)
 }
 
@@ -2214,6 +2236,7 @@ export function attach(node) {
       // the row mounts; 0 = no row, every height below is unchanged).
       extraHeight: 0,
       lastStamp: 0,
+      trailingTimer: null,
       lastText: null,
       lastCls: null
     }
@@ -2243,7 +2266,7 @@ export function attach(node) {
 
     // Refresh triggers (§6.3's controller idiom -- wrap, never replace,
     // never throw out of the caller; ONE shared throttle via
-    // chainHook -> maybeRecompute). No timers of this file's own,
+    // chainHook -> maybeRecompute). No polling timers of this file's own,
     // no window listeners (§7.5). Several triggers because the renderers
     // differ: onDrawForeground is the litegraph catch-all (a graph edit
     // dirties the canvas, the repaint lands here) but NEVER fires under

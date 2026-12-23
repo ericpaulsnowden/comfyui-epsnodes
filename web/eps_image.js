@@ -84,8 +84,8 @@ function warnIfVueNodesMode(node) {
     'their controls (per-row toggles, double-click rename) directly on the ' +
     'node, and EPS Resolution hides its passthrough output and opens its ' +
     'multi-preset menu through canvas-only hooks -- ' +
-    "ComfyUI's New node design (beta) does not run that drawing yet. " +
-    'To use them, turn OFF Settings > Lite Graph > "New node design (beta)" ' +
+    "ComfyUI's Nodes 2.0 design does not run that drawing yet. " +
+    'To use them, open Settings, search for "Nodes 2.0", turn it OFF ' +
     '(Comfy.VueNodes.Enabled) and reload. Full support is planned.'
   warn(detail)
   try {

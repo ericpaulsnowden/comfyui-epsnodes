@@ -604,7 +604,7 @@ const CSS_TEXT = `
 .eps-lp-split-divider:hover::before, .eps-lp-split-divider-dragging::before, .eps-lp-split-divider:hover::after, .eps-lp-split-divider-dragging::after { background: var(--input-text, #ccc); opacity: 1; }
 .eps-lp-send { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-bottom: 1px solid var(--border-color, #444); }
 .eps-lp-send-label { flex: 0 0 auto; color: var(--descrip-text, #999); cursor: help; }
-.eps-lp-pll-select { flex: 1 1 auto; min-width: 0; background: var(--comfy-menu-bg, #262626); border: 1px solid var(--border-color, #444); color: var(--input-text, #ccc); border-radius: 3px; padding: 1px 3px; font-size: 11px; font-family: inherit; }
+.eps-lp-pll-select { flex: 1 1 auto; min-width: 84px; background: var(--comfy-menu-bg, #262626); border: 1px solid var(--border-color, #444); color: var(--input-text, #ccc); border-radius: 3px; padding: 1px 3px; font-size: 11px; font-family: inherit; }
 .eps-lp-send-status { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--descrip-text, #999); font-style: italic; }
 .eps-lp-row { display: flex; align-items: center; gap: 6px; padding: 2px 6px; border-radius: 3px; user-select: none; }
 .eps-lp-row-active { background: var(--comfy-menu-bg, #262626); outline: 1px solid var(--border-color, #444); }
@@ -2757,7 +2757,9 @@ function buildLoraRowEl(state, file, displayLabel) {
     attrs: { title: favorite ? 'Unstar' : 'Star as a favorite' }
   })
   starBtn.addEventListener('click', () => {
-    toggleFavorite(state, file, !favorite).catch((error) => api.warn('favorite toggle rejected', error))
+    // Read at click time: a toggle patches this row's icon in place, so the
+    // value from when the row was built goes stale after the first click.
+    toggleFavorite(state, file, !state.favorites.includes(file)).catch((error) => api.warn('favorite toggle rejected', error))
   })
   // 2026-08-26: tracked for EVERY row this paint builds, ghosts included --
   // patchStarIcon's own lookup, so a star toggle from any view (including a

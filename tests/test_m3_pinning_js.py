@@ -835,7 +835,7 @@ class TestNotebookPinWiring:
             "openNewEntryRow(state)",
             "onDeleteClick(state)",
             "beginInlineRename(state, kind, name)",
-            "onEntryDoubleClick(state, event, name)",
+            "onEntryDoubleTap(state, name)",
         ],
     )
     def test_mutation_entry_points_refuse_while_pinned(

@@ -94,7 +94,7 @@ class EPSGroupBypass:
                         "tooltip": (
                             "On: the group's nodes run. Off: they are "
                             "bypassed (or muted, with 'mute' on). Wire a "
-                            "boolean in -- an EPS Number Controller row "
+                            "boolean in -- an EPS Value Controller row "
                             "(0 or 1) or any toggle -- to drive it."
                         ),
                     },
