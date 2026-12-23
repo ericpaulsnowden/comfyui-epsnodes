@@ -2134,10 +2134,16 @@ function installFocusedFullResSwap(node) {
  * array `node.imgs`' thumbnails were built from (`setNodeImagesFromRefs`,
  * both `refs.map(...)`-built together, same length/order by construction),
  * so this never needs to touch `node.imgs` itself. Pure; exported for tests.
+ *
+ * A buffer of ONE frame is never focused: core's `renderPreview` sets
+ * `imageIndex = 0` by itself whenever there is a single image, so the index
+ * says nothing about what the user wants. Recording it kept the first
+ * collected frame focused after more arrived, and Emit then sent only that
+ * one (seen live 2026-12-22, `Collect only` from an empty grid).
  */
 export function currentFocusedFrameId(node) {
   const index = node.imageIndex
-  if (index == null || !Array.isArray(node.images)) return ''
+  if (index == null || !Array.isArray(node.images) || node.images.length < 2) return ''
   const ref = node.images[index]
   return ref && typeof ref.filename === 'string' ? ref.filename : ''
 }
