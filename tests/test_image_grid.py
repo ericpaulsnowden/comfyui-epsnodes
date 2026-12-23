@@ -393,6 +393,18 @@ class TestCollectMode:
             assert isinstance(lst[0], fake_execution_blocker)
         assert sent == []
 
+    @pytest.mark.parametrize(("toggles", "events"), [('{"image_1": false}', 0), ("{}", 1)])
+    def test_a_switched_off_row_is_not_a_consumer(
+        self, fake_folder_paths: Path, fake_execution_blocker: type,
+        monkeypatch: pytest.MonkeyPatch, toggles: str, events: int,
+    ) -> None:
+        """A grid parked behind a switched-off row is deliberate: no toast."""
+        sent = self._fake_prompt_server(monkeypatch)
+        _run(_node(), mode="Collect", image=None, grid_uuid=VALID_UUID, unique_id="3",
+             prompt={"5": {"class_type": "EPSSwitcher",
+                           "inputs": {"image_1": ["3", 0], "toggles": toggles}}})
+        assert len(sent) == events
+
     def test_collect_unwired_without_consumer_keeps_silent_blocker(
         self, fake_folder_paths: Path, fake_execution_blocker: type
     ) -> None:

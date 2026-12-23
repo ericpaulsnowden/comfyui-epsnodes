@@ -935,6 +935,49 @@ class TestSoloRunStaleTokenAgainstANarrowedSet:
         assert json.loads(stale[8][0])["token"] == "m1_p1"
 
 
+class TestSoloRunAgainstOneNarrowedAxis:
+    """A dropped EPS Save Image file names the run's ORIGINAL coordinate while
+    its Notebook is pinned to that run's one prompt. With two models (or two
+    images) still in play the set is not one run, and it used to be refused
+    (found 2026-12-22: 2 models x 3 texts, file m2_i1_t3)."""
+
+    def _solo(self, token, **overrides):
+        kwargs = {"pair_mode": "multiply", "sweep_mode": "aligned",
+                  "model": ["red", "green"], "image": ["iA"], "text": ["fox"]}
+        return EPSCrossSweep().run(**{**kwargs, **overrides, "solo_run": token})
+
+    def test_the_collapsed_text_axis_is_ignored(self) -> None:
+        out = self._solo("m2_i1_t3")
+        assert (out[0], out[2], out[3]) == (["green"], ["iA"], ["fox"])
+
+    def test_every_longer_axis_still_decides(self) -> None:
+        out = self._solo("m1_i2_t3", image=["iA", "iB"])
+        assert (out[0], out[2]) == (["red"], ["iB"])
+
+    def test_text_only_and_a_collapsed_vae_axis(self) -> None:
+        out = self._solo("m2_v2_t3", image=None, sweep_mode="multiply", vae=["only"])
+        assert (out[0], out[3], out[6]) == (["green"], ["fox"], ["only"])
+
+    @pytest.mark.parametrize("token", [
+        "m3_i1_t3",      # no third model
+        "i1_t3",         # does not say which model
+        "m2_v1_i1_t3",   # this set has no VAE axis
+        "m2_p1",         # a token from paired mode
+        "nonsense",
+    ])
+    def test_a_token_that_does_not_settle_the_run_is_still_refused(self, token) -> None:
+        with pytest.raises(ValueError, match="matches none of"):
+            self._solo(token)
+
+    def test_a_paired_run_keeps_its_own_image_and_mask(self) -> None:
+        """`p2` used image 2; with one prompt left the set has one pair, and
+        taking that pair as-is would have run image 1."""
+        out = self._solo("m2_p2", pair_mode="paired", image=["iA", "iB"],
+                         mask=["maskA", "maskB"])
+        assert (out[0], out[2], out[3], out[9]) == (["green"], ["iB"], ["fox"], ["maskB"])
+        assert out[4][0].endswith("m2_p2")  # same file name as the original
+
+
 class TestRunInfoV0700:
     """v0.70.0 provenance M2: `run_info` is a ninth, tail-appended output --
     one JSON per run, index-aligned with save_prefix -- for EPS Save Image
