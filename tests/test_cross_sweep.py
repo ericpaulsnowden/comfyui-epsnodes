@@ -977,6 +977,12 @@ class TestSoloRunAgainstOneNarrowedAxis:
         assert (out[0], out[2], out[3], out[9]) == (["green"], ["iB"], ["fox"], ["maskB"])
         assert out[4][0].endswith("m2_p2")  # same file name as the original
 
+    @pytest.mark.parametrize("models", [["red"], ["red", "green"]])
+    @pytest.mark.parametrize("pair", ["p0", "p3", "p99"])
+    def test_a_paired_image_that_is_not_there_is_refused(self, pair, models) -> None:
+        with pytest.raises(ValueError, match="matches none of"):
+            self._solo(f"m1_{pair}", pair_mode="paired", image=["iA", "iB"], model=models)
+
 
 class TestRunInfoV0700:
     """v0.70.0 provenance M2: `run_info` is a ninth, tail-appended output --

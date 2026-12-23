@@ -652,7 +652,7 @@ def test_growth_is_unconditional_across_call_paths(distributor_source: str) -> N
     )
     assert "{ grow" not in distributor_source, "no opt-in flag should remain anywhere in the file"
     body = _function_body(distributor_source, APPLY_SIGNATURE)
-    assert "const desired = growVisibleCount(refused, wiredMax)" in body, (
+    assert "const desired = Math.max(growVisibleCount(refused, wiredMax), kept)" in body, (
         "growth must run unconditionally, not behind a flag"
     )
     growth_body = _function_body(distributor_source, "wireOutputGrowth(node)")

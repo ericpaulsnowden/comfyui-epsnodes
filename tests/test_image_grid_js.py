@@ -623,6 +623,15 @@ out.basenames = [
     grid.restoreFocusedView(node3)
     const untouched = node3.imageIndex
 
+    // An old save with its only frame "focused": forgotten on load, with no
+    // draw hook (Nodes 2.0), so a second frame does not bring it back.
+    const { node: lone, focusWidget: loneWidget } = makeGridNode(109, { focusValue: 'a.png' })
+    grid.setNodeImagesFromRefs(lone, [R3('a.png')])
+    grid.restoreFocusedView(lone)
+    grid.setNodeImagesFromRefs(lone, [R3('a.png'), R3('b.png')])
+    grid.restoreFocusedView(lone)
+    out.loneSavedFocus = { focus: loneWidget.value, index: lone.imageIndex }
+
     // An empty focus value (the common case -- nothing was ever focused) is
     // a pure no-op.
     const { node: node4 } = makeGridNode(108, { focusValue: '' })
@@ -2044,6 +2053,10 @@ def test_write_focus_widget_guard_reads_only_this_files_settle() -> None:
     assert "Array.isArray(node.images)" not in body
     # The undo step is captured AFTER the value and its callback land.
     assert body.index("widget.callback(value") < body.index("captureUndoStep()")
+
+
+def test_an_old_saves_lone_focused_frame_is_forgotten_without_a_draw(grid_api: dict) -> None:
+    assert grid_api["loneSavedFocus"] == {"focus": "", "index": None}
 
 
 def test_cores_late_copy_of_the_same_frames_keeps_the_enlarged_one(grid_api: dict) -> None:

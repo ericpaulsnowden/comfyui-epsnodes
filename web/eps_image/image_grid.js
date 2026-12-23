@@ -3889,7 +3889,11 @@ export function restoreFocusedView(node) {
   if (!focusValue) return
   const refs = Array.isArray(node.images) ? node.images : []
   const index = refs.findIndex((ref) => ref && ref.filename === focusValue)
-  if (index >= 0) node.imageIndex = index
+  if (index < 0) return
+  // One frame is never "focused" (currentFocusedFrameId's rule). Dropped here
+  // too: Nodes 2.0 never runs the draw hook that would clear an old save's.
+  if (refs.length < 2) writeFocusWidget(node, '')
+  else node.imageIndex = index
 }
 
 /**

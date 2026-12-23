@@ -389,3 +389,36 @@ process.stdout.write(JSON.stringify({
     assert result.returncode == 0, f"probe failed:\n{result.stderr}"
     out = json.loads(result.stdout)
     assert out == {"v1": 7, "v2": 9, "dirty": 1, "announced": [["p1", "p2"]], "warned": 1}
+
+
+# ------------------------------------------------- "Share this folder" toggle
+
+
+@pytest.mark.parametrize(("left", "expected"), [
+    ([], "Stopped sharing /nas/docs."),
+    (["/nas"], "Still shared: other machines reach /nas/docs through /nas"),
+])
+def test_unsharing_tells_the_truth_about_a_shared_parent(
+    tmp_path_factory, left: list[str], expected: str
+) -> None:
+    layout = _layout(
+        tmp_path_factory, "nb_share", "notebook.js",
+        lambda src: src + "\nexport { onShareToggleChange, updateShareToggle }\n",
+    )
+    out = _run(layout, f"const left = {json.dumps(left)}\n" + """
+const config = { library_dir: '/lib', is_local: true, remote_dirs: left }
+globalThis.__fetch = async () => ({ ok: true, status: 200, json: async () => config })
+const box = () => ({ style: {}, classList: { add() {}, remove() {}, toggle() {} }, checked: false,
+  replaceChildren(...c) { this.kids = c }, append() {}, textContent: '' })
+const state = new Proxy({ resolvedFile: '/nas/docs/n.md', libraryDir: '/lib', isLocal: true,
+  remoteDirs: ['/nas', '/nas/docs'], shareToggleWrapEl: box(), shareToggleEl: box(),
+  shareToggleLabelEl: box(), statusTextEl: box(), statusActionsEl: box(), node: { graph: null } },
+  { get: (t, k) => (k in t ? t[k] : String(k).endsWith('El') || String(k).endsWith('Btn') ? box() : undefined) })
+m.updateShareToggle(state)
+const ticked = state.shareToggleEl.checked
+state.shareToggleEl.checked = false
+await m.onShareToggleChange(state)
+process.stdout.write(JSON.stringify({ ticked, status: state.statusTextEl.textContent }))
+""")
+    assert out["ticked"] is True
+    assert out["status"].startswith(expected)

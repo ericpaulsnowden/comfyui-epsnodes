@@ -2102,11 +2102,19 @@ async function onShareToggleChange(state) {
     await api.postJson('/lora_library/remote_dirs', { dir: folder, allow })
     invalidateConfigCache()
     await refreshRemoteGating(state)
+    // Unticking removes this folder's own entry; a shared folder ABOVE it
+    // still lets other machines in, and saying "stopped" would be false.
+    const parent = allow
+      ? null
+      : (state.remoteDirs || []).find((dir) => pathIsInsideAny(state.resolvedFile, [dir]))
     setStatus(
       state,
       allow
         ? `Shared ${folder} — this notebook can now be opened from another machine.`
-        : `Stopped sharing ${folder}.`
+        : parent
+          ? `Still shared: other machines reach ${folder} through ${parent}, which is shared too. ` +
+            'To stop that, open a notebook in that folder and untick it there.'
+          : `Stopped sharing ${folder}.`
     )
   } catch (error) {
     api.warn('could not update the remote allow-list', error)

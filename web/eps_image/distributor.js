@@ -1289,9 +1289,18 @@ function applyVisibleOutputCount(node, { edited = false } = {}) {
   // spare socket always sits below the highest wired one. Computed fresh
   // from `refused` on every call and NEVER written back into the property
   // -- see this function's own docstring's "two different numbers" section.
-  const desired = growVisibleCount(refused, wiredMax)
-
   const entries = outputEntries(node)
+  // An output the user renamed or switched off is never dropped just because
+  // its wire came out: the name and the off state live on it, and it would
+  // come back as a plain, running output. Only a hand-lowered count drops it.
+  const toggles = readToggles(node)
+  const kept = edited
+    ? 0
+    : Math.max(0, ...entries
+        .filter((entry) => entry.output.label || toggles[entry.name] === false)
+        .map((entry) => entry.n))
+  const desired = Math.max(growVisibleCount(refused, wiredMax), kept)
+
   const currentCount = entries.length
 
   // A revealed spare socket must match whatever this node has already
