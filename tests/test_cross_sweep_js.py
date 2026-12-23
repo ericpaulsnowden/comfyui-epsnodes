@@ -2820,23 +2820,54 @@ def test_trigger_wrapper_chains_originals_and_never_throws(source: str) -> None:
     assert "warn," in body
 
 
-def test_throttle_constant_and_gate(source: str) -> None:
-    """controller.js's HEARTBEAT_MIN_MS shape at the contract's ~500ms."""
-    assert "const READOUT_MIN_INTERVAL_MS = 500" in source
+@pytest.mark.skipif(NODE is None, reason="node not installed")
+def test_throttle_never_drops_the_last_change(source: str) -> None:
+    """A burst recomputes at once and once more at the end of the interval, so
+    the readout ends on the LAST state. Dropping the late trigger left the old
+    count on the node until the next redraw (seen live 2026-12-22)."""
+    interval = re.search(r"^const READOUT_MIN_INTERVAL_MS = .*$", source, re.M).group(0)
     body = _function_body(source, "maybeRecompute(state)")
-    assert "if (now - state.lastStamp < READOUT_MIN_INTERVAL_MS) return" in body
+    script = """
+let now = 10000
+const timers = []
+Date.now = () => now
+globalThis.setTimeout = (fn, ms) => timers.push({ fn, at: now + ms })
+const warn = () => {}
+let live = 0
+const shown = []
+const recompute = () => shown.push([now, live])
+INTERVAL
+function maybeRecompute(state) {
+BODY
+}
+const state = { lastStamp: 0, trailingTimer: null }
+live = 1; maybeRecompute(state)
+now += 20; live = 2; maybeRecompute(state)
+now += 20; live = 3; maybeRecompute(state)
+const pending = timers.length
+now = timers[0].at; timers.shift().fn()
+now += 5000; live = 4; maybeRecompute(state)
+console.log(JSON.stringify({ shown, pending, left: timers.length }))
+""".replace("INTERVAL", interval).replace("BODY", body)
+    done = subprocess.run(
+        [NODE, "--input-type=module", "-e", script],
+        capture_output=True, text=True, encoding="utf-8", timeout=60, check=True,
+    )
+    result = json.loads(done.stdout)
+    assert result["shown"] == [[10000, 1], [10500, 3], [15500, 4]]
+    assert (result["pending"], result["left"]) == (1, 0)
 
 
 def test_no_window_listeners_and_no_interval_timers(source: str) -> None:
     """§7.5 (window listeners) and §6.10's "no polling timers of its own"
-    -- neither may appear even once. setTimeout appears exactly TWICE, and
-    both are DEFERRALS, not polling timers: the one-shot post-add recompute
+    -- neither may appear even once. setTimeout appears exactly THREE
+    times, all DEFERRALS, not polling timers: the one-shot post-add recompute
     (at nodeCreated the node has no id yet, and the Vue renderer never
-    self-heals via a redraw -- 2026-08-14), and the per-tick coalescer for
-    the graph-change watch (v0.63.2)."""
+    self-heals via a redraw -- 2026-08-14), the per-tick coalescer for the
+    graph-change watch (v0.63.2), and the throttle's one trailing pass."""
     assert "window.addEventListener" not in source
     assert "setInterval" not in source
-    assert source.count("setTimeout(") == 2
+    assert source.count("setTimeout(") == 3
     attach = _function_body(source, "attach(node)")
     assert "setTimeout(() => {" in attach  # the documented post-add deferral
     coalescer = _function_body(source, "scheduleGraphRecompute(graph)")
