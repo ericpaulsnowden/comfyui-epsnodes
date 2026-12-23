@@ -1050,6 +1050,9 @@ function attachFillWidget(node, name, type, element, minHeight) {
     // gives this widget whatever height remains after the fixed-height bars
     // above/below it (notebook.js attachDomWidget()'s identical pattern).
   })
+  // Nodes 2.0 sizes the row from the element, and everything inside the video
+  // area is absolutely positioned: without this it was 2px tall.
+  element.style.minHeight = `${minHeight}px`
   domWidget.serialize = false // excludes from the workflow JSON (a DIFFERENT flag -- see file header)
   domWidget.serializeValue = () => undefined
   return domWidget
@@ -1256,6 +1259,7 @@ function buildUi(state) {
   attachFixedWidget(state.node, PATH_BAR_WIDGET_NAME, PATH_BAR_WIDGET_TYPE, pathBarEl, PATH_BAR_HEIGHT)
   attachFillWidget(state.node, VIDEO_WIDGET_NAME, VIDEO_WIDGET_TYPE, videoAreaEl, VIDEO_MIN_HEIGHT)
   attachFixedWidget(state.node, STRIP_WIDGET_NAME, STRIP_WIDGET_TYPE, stripEl, STRIP_HEIGHT)
+  for (const element of [pathBarEl, videoAreaEl, stripEl]) acceptDropsOver(state.node, element)
 }
 
 // ---------------------------------------------------------------------------
@@ -1274,7 +1278,7 @@ function clampFrame(state, frame) {
 
 function updateCounterLabel(state, frame) {
   if (!state.counterEl) return
-  if (!state.path) {
+  if (!state.path && !state.wired) {
     state.counterEl.textContent = 'No video selected'
     state.counterEl.title = ''
     return
@@ -2416,6 +2420,21 @@ function isAllowedVideoFile(file) {
  * no prior behavior to chain onto -- unlike this file's `onRemoved`/
  * `onConfigure`/`onConnectionsChange` wraps elsewhere, which DO chain.
  */
+/**
+ * The panel's elements lie OVER the canvas, whose own `dragover` is where the
+ * classic design learns which node a file is dropped on; a drop on them
+ * reached core with no node and made a new Load Video. Naming the node as the
+ * drop bubbles up is what Nodes 2.0's own node component does.
+ */
+function acceptDropsOver(node, element) {
+  element.addEventListener('dragover', (event) => {
+    if (isDraggingVideoFile(event)) event.preventDefault() // or no `drop` fires
+  })
+  element.addEventListener('drop', () => {
+    app.dragOverNode = node
+  })
+}
+
 function installVideoDragAndDrop(state) {
   const node = state.node
   node.onDragOver = isDraggingVideoFile
