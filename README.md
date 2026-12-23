@@ -1010,8 +1010,10 @@ of it.
     of input, as number rows always have: several text inputs, or several
     dropdowns, but not a mix of the two. Use another row.
   - **Dropdowns need an exact match.** ComfyUI does not check a value that
-    arrives over a wire against the dropdown's list, so a typo only shows up as
-    an error inside that node when you run. To catch it earlier, the box gets a
+    arrives over a wire against the dropdown's list. Some nodes then stop the
+    run with an error (a misspelled checkpoint name does); others quietly use
+    a different option (KSampler does for a misspelled sampler or scheduler)
+    and the run looks fine. To catch it earlier, the box gets a
     red edge, its tooltip lists some of the valid options, and a warning pops
     up once when you leave the box.
   - **One line.** The box is a single line; long text scrolls sideways. Long
@@ -1064,9 +1066,8 @@ of it.
   the bottom used to add another empty row each time you did it. It now stays
   put — and a row you've actually named or given a number to still keeps its
   place when switched off.
-- **Drag it taller to see more rows.** The list of rows fills whatever height you
-  give the node, so a tall node shows more numbers at once and a short one
-  scrolls. Your chosen height sticks — adding a row or switching workflows
+- **Drag it taller for more room.** The node is always tall enough to show every
+  row, and you can make it taller. Your chosen height sticks — adding a row or switching workflows
   won't snap it back.
 
 - **Nothing resets when you switch workflows.** Names, numbers, which rows are
@@ -1128,9 +1129,7 @@ rewiring, no dragging bypass boxes around groups.
   there is always one spare socket waiting. Sixteen is the ceiling (a
   ComfyUI limit, not a preference — see below).
 - **Want fewer?** Right-click the node → Properties → `Outputs` and set the
-  number by hand. Growth never takes a socket away on its own, so a name you
-  typed or a wire you ran is never removed behind your back; and a socket
-  that still has a wire on it refuses to hide, with the number snapping back
+  number by hand. A socket that still has a wire on it refuses to hide, with the number snapping back
   and a message telling you which one. Only *trailing* sockets are ever added
   or removed, so the wires you already have never shift to a different
   output.
@@ -1284,9 +1283,9 @@ wire into save paths so results land in folders named by model.
   would pass 16384 on either side the Run fails with a message naming the
   image size, the multiplier and the result, rather than clamping quietly.
   - **With no image wired** the multiplier scales the size you typed instead
-    (then `multiple_of` rounds it): `1000 × 1000` at `1.5` with
-    `multiple_of` 64 gives `1472 × 1472`, and the readout shows
-    `1472 x 1472 (1.5x of 1000 x 1000)`. The fields stay editable here.
+    (then `multiple_of` rounds it): `1024 × 1024` at `1.3` with
+    `multiple_of` 64 gives `1344 × 1344`, and the readout shows
+    `1344 x 1344 (1.3x of 1024 x 1024)`. The fields stay editable here.
   - **`original_width`/`original_height` with no image wired** now report
     the size you typed (after the ratio lock, before `multiple_of`
     rounding) instead of `0` — so a pure size-source node tells you both
@@ -1334,10 +1333,10 @@ dimensions. It replaces a resize node + a reroute + a get-image-size node.
 - **Set one axis to `0`** to derive it from the other and the image's aspect.
 - **`copy from image`** (since v0.63.0): a button above the size fields that
   fills `width`/`height` with the wired image's own pixel size in one click
-  — no reading the numbers off the panel and retyping them. It copies the
-  EXACT size (if you've set `multiple_of`, the Run rounds it just as it
-  would a size you typed), and it tells you why nothing happened if there's
-  no image wired, or if the one you wired hasn't loaded a preview yet.
+  — no reading the numbers off the panel and retyping them. If you've
+  set `multiple_of`, the copied size is rounded to it straight away, so the
+  fields always show the size the Run will use. If the image you wired hasn't
+  loaded a preview yet, it says so instead of doing nothing.
 - **`height` sits above `width`** (since v0.61.0) so the fields read in the
   same H-before-W order most model cards use. Old workflows load with their
   saved values intact — the values follow the field *names*, not the rows.

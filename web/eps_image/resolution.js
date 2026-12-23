@@ -2763,7 +2763,7 @@ function createPresetCombo(node, state) {
   combo.tooltip =
     'Pick a saved size preset to fill in the fields below. ' +
     'Shift/Ctrl/Cmd-click instead to tick SEVERAL presets: one Run then ' +
-    'resizes once per ticked preset, in the order you ticked them.'
+    'resizes once per ticked preset, in the order they are listed.'
 
   // SHIFT/Ctrl/Cmd -> the multi-select ContextMenu; plain click falls
   // through to the REAL stock ComboWidget.onClick, captured BEFORE
