@@ -1218,11 +1218,11 @@ function syncSlotTypes(node) {
  * **2026-09-01 -- two DIFFERENT numbers, only one of which persists** (owner
  * report: unwiring never shrank the node back down). This computes two
  * candidate counts from the stored `Outputs` property, and only the FIRST
- * is ever written back to it:
+ * is ever written back to it, and only for *edited* (the user just changed
+ * the property by hand; v0.110.31):
  *   - `refused` -- the property clamped up to `highestWiredSlot` when
- *     necessary, so the property itself can never claim a count that would
- *     hide a wired socket (mechanism 2, unchanged by this fix). This DOES
- *     persist: it corrects what the property already said, rather than
+ *     necessary, so a hand edit can never claim a count that would hide a
+ *     wired socket (mechanism 2). This DOES persist: it corrects what the property already said, rather than
  *     inventing a number the property never asked for, and the toast below
  *     tells the user their own edit got clamped.
  *   - `desired` -- `refused` plus the auto-grow spare-socket floor
@@ -1253,19 +1253,25 @@ function syncSlotTypes(node) {
  * onPropertyChanged, onConfigure, attach(), and the live wiring path all see
  * the same one-spare-socket-below-the-highest-wired-slot floor.
  */
-function applyVisibleOutputCount(node) {
+function applyVisibleOutputCount(node, { edited = false } = {}) {
   if (!node.properties) node.properties = {}
 
   const wiredMax = highestWiredSlot(node)
   const stored = node.properties[PROP_OUTPUTS]
   const rangeClamped = clampOutputsCount(stored)
   // The refusal floor -- clamped up to the highest wired slot when the
-  // property claims fewer -- IS written back (see this function's own
-  // docstring's "two different numbers" section for why only this half
-  // persists).
+  // property claims fewer -- is written back, and said out loud, ONLY when
+  // the user just edited the property (v0.110.31). On every other call the
+  // property sitting below the wiring is ordinary auto-growth, not a request
+  // to hide a wired socket: wiring out_4 used to raise the refusal message
+  // and store 4, so the node never came back to its own count once unplugged.
   const refused = clampVisibleCount(stored, wiredMax)
-  if (refused !== stored) node.properties[PROP_OUTPUTS] = refused
-  if (refused > rangeClamped) {
+  if (!edited) {
+    if (rangeClamped !== stored) node.properties[PROP_OUTPUTS] = rangeClamped
+  } else if (refused !== stored) {
+    node.properties[PROP_OUTPUTS] = refused
+  }
+  if (edited && refused > rangeClamped) {
     // The plain range clamp alone would have hidden a wired output --
     // refused, clamped back up to the highest wired slot instead
     // (resolution.js's "never leave a dangling wire" precedent, generalized
@@ -1442,6 +1448,7 @@ function wireOutputGrowth(node) {
     },
     { warn, label: 'output growth (onConnectionsChange)' }
   )
+  return state
 }
 
 /**
@@ -1831,6 +1838,7 @@ export function attach(node) {
     hideTogglesWidget(node)
     installMinWidth(node, MIN_NODE_WIDTH)
 
+    const growth = wireOutputGrowth(node)
     node.addProperty(PROP_OUTPUTS, DEFAULT_VISIBLE_OUTPUTS, 'number')
 
     chainHook(
@@ -1838,8 +1846,11 @@ export function attach(node) {
       'onPropertyChanged',
       function (name, value, prevValue) {
         if (name === PROP_OUTPUTS) {
+          // configure()'s own properties loop lands here too, with the links
+          // already restored; onConfigure settles that case.
+          if (growth.restoring) return
           try {
-            applyVisibleOutputCount(this)
+            applyVisibleOutputCount(this, { edited: true })
           } catch (error) {
             warn('applyVisibleOutputCount failed', error)
           }
@@ -1851,7 +1862,6 @@ export function attach(node) {
     wireRowToggleDrawing(node)
     wireRowToggleClicks(node)
     wireOutputRename(node)
-    wireOutputGrowth(node)
     wireTypeVeto(node)
     addHeaderWidget(node)
 

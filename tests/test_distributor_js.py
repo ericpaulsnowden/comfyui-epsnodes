@@ -130,7 +130,7 @@ GROW_VISIBLE_CASES = [
 #: of the 2026-09-01 fix (owner report: "if you remove items from the
 #: output, the slots don't go away"): `stored` is NEVER mutated by growth
 #: (only by the wired-floor refusal, a different and much rarer case -- see
-#: test_apply_visible_output_count_only_persists_the_refusal_half), so
+#: tests/test_distributor_count_js.py), so
 #: re-deriving from the SAME unmodified `stored` after a wired slot is
 #: unwired collapses the visible count back down on its own.
 DERIVED_VISIBLE_CASES = [
@@ -235,7 +235,7 @@ IS_ENABLED_CASES = [
 #: no longer persists into the property, so it applies unconditionally on
 #: every call path instead of being opted into per call site (see
 #: test_growth_is_unconditional_across_call_paths).
-APPLY_SIGNATURE = "applyVisibleOutputCount(node)"
+APPLY_SIGNATURE = "applyVisibleOutputCount(node, { edited = false } = {})"
 
 #: (type, expected isAllowedType()). v0.75.0/mechanism 4: litegraph's own
 #: generic forms always pass regardless of ALLOWED_TYPES; membership is
@@ -636,32 +636,13 @@ def test_growth_ignores_the_isconnected_argument(distributor_source: str) -> Non
     assert not used, f"growth must not branch on isConnected: {used}"
 
 
-def test_growth_never_masks_the_wired_refusal(distributor_source: str) -> None:
-    """Order matters inside `applyVisibleOutputCount`, and this exact ordering
-    is a REGRESSION PIN -- caught on the rig, not in review.
-
-    Growing BEFORE the clamps looks natural and is wrong: lowering `Outputs`
-    to 1 while `out_3` is wired then produced a grown value (4) that already
-    covered the wired floor, so the `refused > rangeClamped` comparison came
-    out false and the refusal went SILENT -- which is the original
-    owner-reported bug. The refusal must therefore be derived from the STORED
-    request, with growth applied after it."""
-    body = _function_body(distributor_source, APPLY_SIGNATURE)
-    assert "clampVisibleCount(stored, wiredMax)" in body, "refusal must read the stored request"
-    refuse_at = body.index("clampVisibleCount(")
-    grow_at = body.index("growVisibleCount(")
-    assert refuse_at < grow_at, "the refusal must be computed before growth can mask it"
-    assert "if (refused > rangeClamped)" in body
-    assert "clampOutputsCount(stored)" in body, "the range clamp must also read the request"
-
-
 def test_growth_is_unconditional_across_call_paths(distributor_source: str) -> None:
     """2026-09-01: auto-growth used to be opt-in to ONLY the live connection
     path (a `grow` flag, set by exactly one caller), specifically because
     growth used to PERSIST into the property -- growing a loaded workflow's
     saved count, or a property the user just typed, would have been a real,
     visible mutation the owner never asked for. Now that growth never
-    touches the property (see test_apply_visible_output_count_only_persists_the_refusal_half),
+    touches the property (see tests/test_distributor_count_js.py),
     that concern is gone, so `applyVisibleOutputCount` takes no options at
     all and `growVisibleCount` runs unconditionally on every call path --
     onPropertyChanged, onConfigure, attach(), and the live wiring path all
@@ -677,28 +658,6 @@ def test_growth_is_unconditional_across_call_paths(distributor_source: str) -> N
     growth_body = _function_body(distributor_source, "wireOutputGrowth(node)")
     assert "applyVisibleOutputCount(target)" in growth_body, (
         "the live wiring path's call must no longer pass an options object"
-    )
-
-
-def test_apply_visible_output_count_only_persists_the_refusal_half(
-    distributor_source: str,
-) -> None:
-    """2026-09-01 fix (owner report: unwiring never shrank the node back
-    down). Two different numbers are computed -- `refused` (the property
-    clamped up to the wired floor) and `desired` (`refused` plus the
-    auto-grow spare-socket floor) -- and only `refused` may ever be written
-    back. Before this fix, `desired` (the GROWN number) was written into
-    the property, which made a grown count permanent and indistinguishable
-    from one the user typed; unwiring dropped the wired floor but the
-    property still remembered the old grown number, so the node never
-    shrank back. This is the exact regression pin: the property write-back
-    must read `refused`, and `desired` must never appear on the left of a
-    `node.properties[PROP_OUTPUTS] =` assignment anywhere in this
-    function."""
-    body = _function_body(distributor_source, APPLY_SIGNATURE)
-    assert "if (refused !== stored) node.properties[PROP_OUTPUTS] = refused" in body
-    assert "node.properties[PROP_OUTPUTS] = desired" not in body, (
-        "the grown value must never be written back into the property"
     )
 
 
