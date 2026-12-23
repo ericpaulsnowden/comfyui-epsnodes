@@ -267,9 +267,9 @@ def test_header_delete_button_is_gated_the_same_as_the_bottom_delete_button() ->
 
 
 def test_delete_button_click_never_reaches_the_headers_own_handlers() -> None:
-    # A click/pointerdown/dblclick that lands on the ✕ must arm/confirm the
-    # delete only -- never the header's tap-to-collapse/select drag gesture
-    # or the header's dblclick rename -- exactly like controller.js's own
+    # A click/pointerdown that lands on the ✕ must arm/confirm the delete
+    # only -- never the header's tap gesture (collapse/select, drag, and the
+    # double-tap rename, which all start from this pointerdown) -- exactly like controller.js's own
     # `if (event.target === deleteBtn) return` guard.
     assert "event.stopPropagation()" in SRC
     assert (
@@ -280,13 +280,6 @@ def test_delete_button_click_never_reaches_the_headers_own_handlers() -> None:
         "    if (event.target === deleteBtn) return\n"
         "    onCategoryPointerDown(state, event, category)\n"
         "  })" in SRC
-    )
-    assert (
-        "  headerEl.addEventListener('dblclick', (event) => {\n"
-        "    // Same reasoning as the pointerdown guard above: a fast double-click\n"
-        "    // that lands on the ✕ must arm/confirm the delete, never open the\n"
-        "    // rename editor underneath it.\n"
-        "    if (event.target === deleteBtn) return\n" in SRC
     )
 
 

@@ -759,9 +759,11 @@ def test_group_headers_rename_in_place_on_double_click(controller_source: str) -
     commits, Escape cancels, blur commits; rename = key in `layout.order` +
     entry in `layout.categories`, collapse follows, one `_saveLayout`;
     empty/duplicate names refused on the status line."""
-    header = _method_body(controller_source, "_buildCategoryHeader(category)")
-    assert "header.addEventListener('dblclick'" in header
-    assert "this._beginCategoryRename(category)" in header
+    # the list re-renders on pointerup, so no `dblclick` event ever fires; the
+    # pair is counted where a tap completes (tests/test_group_gestures_js.py)
+    taps = _method_body(controller_source, "_onStateRowPointerDown(event, source)")
+    assert "this._isDoubleTap(drag.category)" in taps
+    assert "this._beginCategoryRename(drag.category)" in taps
     # 2026-08-28: gained a 2nd, defaulted param (initialText) for the
     # tab-switch draft restore below -- the call site above stays 1-arg.
     begin = _method_body(controller_source, BEGIN_CATEGORY_RENAME_SIGNATURE)
