@@ -1355,6 +1355,14 @@ ESTIMATE_CASES = [
         },
     ),
     (
+        # A dropped image's Notebook is pinned to one prompt, so the text axis
+        # is one long and its number (t3) is ignored, exactly as run() does.
+        "solo_number_of_a_collapsed_axis_is_ignored",
+        _owner_shape_solo("m3_v2_t3"),
+        "5",
+        {"total": 1, "solo": "m3_v2_t3", "error": None},
+    ),
+    (
         # Out-of-bounds index: run() raises at queue time, the estimator
         # paints that failure early (all counts here are exact, so the
         # validation is definitive).

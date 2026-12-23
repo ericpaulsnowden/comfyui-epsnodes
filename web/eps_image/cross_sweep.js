@@ -1455,21 +1455,26 @@ function estimateInner(snapshot, nodeId, path) {
     // stays the referee either way; a bad token fails the queue loudly
     // in its first seconds.)
     if (!result.atLeast) {
+      // `_names_run`'s rule: an axis of length 1 (a dropped image's pinned
+      // prompt) has nothing to choose, so its number is ignored; a longer
+      // one must be named and in range, and an axis this set does not have
+      // is a different set. A set of one run takes any token.
       const vaeAxisLen = sweepMultiply && vae ? Math.max(vae.count, 1) : 1
-      const hasVFrag = sweepWired && sweepMultiply && vaeAxisLen > 1
-      const sweepPart = sweepWired ? (hasVFrag ? 'm(\\d+)_v(\\d+)_' : 'm(\\d+)_') : ''
-      const pairPart = !imageSrc ? 't(\\d+)' : pairMultiply ? 'i(\\d+)_t(\\d+)' : 'p(\\d+)'
-      const match = new RegExp(`^${sweepPart}${pairPart}$`).exec(soloRaw)
-      const bounds = []
-      if (sweepWired) {
-        bounds.push(steps / vaeAxisLen) // axis1 length (steps = axis1 x vae)
-        if (hasVFrag) bounds.push(vaeAxisLen)
-      }
-      if (imageSrc && pairMultiply) bounds.push(imageSrc.count, textSrc.count)
-      else bounds.push(pairs)
-      const bad =
-        !match || match.slice(1).some((n, i) => Number(n) < 1 || Number(n) > bounds[i])
-      if (bad) {
+      const lengths = sweepWired ? { m: steps / vaeAxisLen } : {}
+      if (sweepWired && sweepMultiply) lengths.v = vaeAxisLen
+      if (!imageSrc) lengths.t = textSrc.count
+      else if (pairMultiply) Object.assign(lengths, { i: imageSrc.count, t: textSrc.count })
+      else lengths.p = pairs
+      const wellFormed = /^(m\d+_)?(v\d+_)?(i\d+_)?[tp]\d+$/.test(soloRaw)
+      const wanted = Object.fromEntries(
+        [...soloRaw.matchAll(/([mvitp])(\d+)/g)].map(([, axis, n]) => [axis, Number(n)])
+      )
+      const named =
+        Object.keys(wanted).every((axis) => axis in lengths) &&
+        Object.entries(lengths).every(
+          ([axis, length]) => length <= 1 || (wanted[axis] >= 1 && wanted[axis] <= length)
+        )
+      if (result.total > 1 && !(wellFormed && named)) {
         result.error = `solo_run "${soloRaw}" matches none of the ${result.total} runs — the queue will fail`
         return result
       }

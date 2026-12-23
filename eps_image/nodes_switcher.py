@@ -361,6 +361,16 @@ def _switcher_is_statically_all_off(node: dict) -> bool:
     return all(toggle_map.get(key, True) is False for key in wired)
 
 
+def is_switched_off_row(node: dict, input_name: str) -> bool:
+    """True when *input_name* of the prompt entry *node* is a switcher row its
+    own ``toggles`` turns off -- a wire into it carries nothing this run."""
+    pattern = _SWITCHER_SLOT_PATTERNS.get(str(node.get("class_type") or ""))
+    if pattern is None or not pattern.fullmatch(input_name):
+        return False
+    toggles = node["inputs"].get("toggles", DEFAULT_TOGGLES)
+    return isinstance(toggles, str) and _parse_toggles(toggles).get(input_name, True) is False
+
+
 #: ``EPSCheckpointSwitcher``'s class id (eps_image/nodes_checkpoint_switcher.py)
 #: -- recognized by :func:`_switcher_is_statically_all_off` by its
 #: ``selection`` widget rather than a slot pattern. A string constant, not an
