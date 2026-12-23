@@ -527,7 +527,7 @@ class TestStateGroupsV0650:
         assert "this._guarded('state row click', () => this._onSetPicked(drag.label))" in drag
         # a plain tap on a header collapses its group
         assert "this._guarded('group collapse', () =>" in drag
-        assert "this._toggleCategoryCollapsed(drag.category, drag.altKey || upEvent.altKey)" in drag
+        assert "this._toggleCategoryCollapsed(drag.category, all)" in drag
 
     def test_moves_are_layout_edits_healed_by_the_server(self, controller_source: str) -> None:
         finish = controller_source.split("_finishStateDrag(drag) {", 1)[1].split("\n      }\n", 1)[0]
@@ -768,9 +768,11 @@ def test_group_headers_rename_in_place_on_double_click(controller_source: str) -
     commits, Escape cancels, blur commits; rename = key in `layout.order` +
     entry in `layout.categories`, collapse follows, one `_saveLayout`;
     empty/duplicate names refused on the status line."""
-    header = _method_body(controller_source, "_buildCategoryHeader(category)")
-    assert "header.addEventListener('dblclick'" in header
-    assert "this._beginCategoryRename(category)" in header
+    # the list re-renders on pointerup, so no `dblclick` event ever fires; the
+    # pair is counted where a tap completes (tests/test_group_gestures_js.py)
+    taps = _method_body(controller_source, "_onStateRowPointerDown(event, source)")
+    assert "this._isDoubleTap(drag.category)" in taps
+    assert "this._beginCategoryRename(drag.category)" in taps
     # 2026-08-28: gained a 2nd, defaulted param (initialText) for the
     # tab-switch draft restore below -- the call site above stays 1-arg.
     begin = _method_body(controller_source, BEGIN_CATEGORY_RENAME_SIGNATURE)

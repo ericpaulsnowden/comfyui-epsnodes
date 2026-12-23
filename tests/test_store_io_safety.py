@@ -537,3 +537,82 @@ def test_any_oserror_from_a_save_names_the_target_and_leaves_no_temp(
 
     assert [p.name for p in tmp_path.iterdir()] == ["notes.md"]
     assert target.read_text(encoding="utf-8") == "old"
+
+
+# ------------------------------------------------- permissions of a saved file
+
+posix_modes = pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
+
+
+def _mode(path: Path) -> int:
+    return path.stat().st_mode & 0o777
+
+
+@posix_modes
+@pytest.mark.parametrize("mode", [0o644, 0o664, 0o600])
+def test_a_save_keeps_the_files_permissions(writer, tmp_path: Path, mode: int) -> None:
+    """A temp file is private (0600) by default; replacing the target with it
+    locked every other user of a share out of the file after one save."""
+    write, read = writer
+    target = tmp_path / "loras.md"
+    write(target, "old")
+    target.chmod(mode)
+
+    write(target, "new")
+
+    assert read(target) == "new"
+    assert _mode(target) == mode
+
+
+@posix_modes
+def test_a_new_file_gets_the_ordinary_permissions(writer, tmp_path: Path) -> None:
+    write, _ = writer
+    ordinary = tmp_path / "ordinary.txt"
+    ordinary.write_text("x", encoding="utf-8")
+
+    write(tmp_path / "new.md", "new")
+
+    assert _mode(tmp_path / "new.md") == _mode(ordinary)
+
+
+def test_a_file_marked_read_only_is_never_overwritten(writer, tmp_path: Path) -> None:
+    write, read = writer
+    target = tmp_path / "loras.md"
+    write(target, "old")
+    target.chmod(0o444)
+    try:
+        with pytest.raises(OSError, match="read-only"):
+            write(target, "new")
+        assert read(target) == "old"
+        assert [p.name for p in tmp_path.iterdir()] == ["loras.md"]
+    finally:
+        target.chmod(0o644)
+    write(target, "new")
+    assert read(target) == "new"
+
+
+@posix_modes
+@pytest.mark.parametrize("mount", ["no_chmod", "no_rename_at_all"])
+def test_a_private_file_never_becomes_readable_by_others(
+    writer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mount: str
+) -> None:
+    write, read = writer
+    target = tmp_path / "loras.md"
+    write(target, "old")
+    target.chmod(0o600)
+
+    def refuse(*args, **kwargs):
+        raise PermissionError(1, "Operation not permitted")
+
+    def exists(src, dst):
+        raise FileExistsError(17, "File exists", str(dst))
+
+    monkeypatch.setattr(os, "chmod", refuse)
+    if mount == "no_rename_at_all":
+        monkeypatch.setattr(os, "replace", exists)
+
+    write(target, "new")
+
+    assert read(target) == "new"
+    assert _mode(target) == 0o600
+    assert [p.name for p in tmp_path.iterdir()] == ["loras.md"]

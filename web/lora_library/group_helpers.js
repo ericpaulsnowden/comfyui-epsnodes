@@ -80,6 +80,55 @@ export function parseRenameDraft(raw) {
   return { category, text }
 }
 
+/** The usual OS double-click interval. */
+const DOUBLE_TAP_MS = 500
+
+/**
+ * Double-click detection for rows whose list is REBUILT by the first tap.
+ * The browser only fires `dblclick` when press and release land on one
+ * element; these lists re-render on pointerup, so the release lands on a new
+ * row and the event never comes. The rows report each completed tap instead:
+ * the returned function answers whether *key* was already tapped within
+ * DOUBLE_TAP_MS. A pair is consumed, so a third tap starts a new one.
+ * @returns {(key: string) => boolean}
+ */
+export function createDoubleTap() {
+  let last = null
+  return (key) => {
+    const now = Date.now()
+    const isPair = last !== null && last.key === key && now - last.at <= DOUBLE_TAP_MS
+    last = isPair ? null : { key, at: now }
+    return isPair
+  }
+}
+
+/**
+ * Whether a `blur` happened because the user clicked one of ComfyUI's
+ * workflow tabs. A group rename commits when you click away, but switching
+ * tabs must leave it pending (PROP_RENAME_DRAFT reopens it on return). On a
+ * frontend without this markup it answers false: blur commits, as before.
+ * @param {FocusEvent} event
+ */
+export function blurredToWorkflowTab(event) {
+  const to = event?.relatedTarget
+  return !!(to?.closest?.('.workflow-tab') || to?.querySelector?.('.workflow-tab'))
+}
+
+/**
+ * litegraph's open value popup. `canvas.prompt_box` alone is not enough:
+ * every popup closed by anything but a canvas click leaves its outside-click
+ * listener behind, and the click that opens the NEXT popup triggers it, which
+ * nulls `prompt_box` while that popup is on screen. So the DOM is the
+ * fallback. (`.litesearchbox` is the node search, which shares the class.)
+ */
+function openValuePopup(canvas) {
+  if (canvas?.prompt_box?.isConnected) return canvas.prompt_box
+  const popups = canvas?.canvas?.parentNode?.querySelectorAll?.(
+    '.graphdialog.rounded:not(.litesearchbox)'
+  )
+  return popups?.[popups.length - 1]
+}
+
 /**
  * Best-effort commit of an in-progress LEGACY CANVAS edit of a Controller's
  * `name` widget into `widget.value`. The canvas renderer's floating prompt
@@ -99,8 +148,8 @@ export function parseRenameDraft(raw) {
 export function flushPendingNameEdit({ node, widget, canvas, title, warn }) {
   if (!widget) return
   try {
-    const dialog = canvas?.prompt_box
-    if (!dialog?.isConnected) return // nothing open -- widget.value is authoritative
+    const dialog = openValuePopup(canvas)
+    if (!dialog) return // nothing open -- widget.value is authoritative
     const input = dialog.querySelector?.('.value') // prompt()'s own input/textarea class
     if (!input) return
     const live = input.value

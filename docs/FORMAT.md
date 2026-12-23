@@ -144,6 +144,10 @@ own bind address:
     alongside `library_dir`, written ONLY through the loopback-only
     `POST /lora_library/remote_dirs`. §7.2's "Share this folder with remote
     browsers" toggle is its one UI, and it appears only for a LOCAL viewer.
+    Once ticked it stays visible, ticked, for exactly the folder in the list
+    (v1.52.0; it used to disappear, leaving no way to revoke). Unticking a
+    folder that sits inside another shared folder says it is still shared, and
+    through which one.
   - **Why not simply let remote reads through.** The `file` value arrives in
     the request, and the workflow that "chose" it lives in the browser — so
     the server cannot distinguish a path the host's workflow configured from
@@ -328,6 +332,17 @@ and a later edit would pass the check and overwrite that save.
 `resolution_presets_store.load_presets` follow this. (The set / Universal
 State / config loaders `stat` BEFORE they read and key a cache on it, which
 fails safe: a newer file just re-reads.)
+
+**A save keeps the file's permissions, and refuses a read-only file
+(v1.52.0).** The temp file is created with ordinary umask permissions and
+then takes the target's mode (`_open_temp_beside`, in both atomic writers).
+`mkstemp`'s private `0600` used to replace it, so one save locked every other
+user of a share out of the notebook. A target with no write bit at all raises
+`PermissionError` before anything is written: `os.replace` needs only the
+FOLDER to be writable and would overwrite it silently. The check reads mode
+bits, never `os.access`, which network mounts answer unreliably. The temp, and
+the direct write used where no rename works, are CREATED with the target's
+mode, so a private file stays private on a mount that refuses `chmod`.
 
 **A failed save is a JSON 5xx.** Every save goes through
 `context._atomic_write_text`, which turns any `OSError` (read-only share →
@@ -2334,9 +2349,9 @@ is the functional core WITHOUT the grid.
   pair the ask above put in order stays together). The size comes from the
   SAME live `readIncomingImageSize` the source line uses — button and line
   can never disagree — written through the SAME `writeSize` every drag
-  goes through. EXACT pixels, deliberately unsnapped: "copy" means copy,
-  and a set `multiple_of` then rounds at run time exactly as it would for
-  a hand-typed size. Never silent (§6.3): nothing wired vs wired-but-not-
+  goes through. With `multiple_of` set the fields snap to it at once, like a
+  typed size (717 × 1600 at 64 shows 704 × 1600), so the boxes always show
+  the size that runs; with it off the pixels are exact. Never silent (§6.3): nothing wired vs wired-but-not-
   yet-decoded are DIFFERENT toasts, because they need different fixes.
   **This is the ONE sanctioned exception to §8's tail-only rule for
   frontend widgets, and only because the hole it opens is closed again.**
@@ -2922,6 +2937,12 @@ and the PreviewImage never executed. There were no node errors and no toast.
     (`#64B5F6`).
 
   The owner still has to eyeball the dim colour and Vue nodes mode.
+
+**A single frame is never focused (v1.52.0).** ComfyUI enlarges a lone
+image by itself (`imageIndex = 0`), so with one buffered frame the enlarged
+view says nothing about what the user chose. `focus` stays empty until the
+buffer holds at least two frames; before, the first collected frame stayed
+focused as more arrived and Emit sent only that one.
 
 **A tab switch could silently un-focus a frame (§7.9, tab-switch sweep
 2026-08-31, rig-verified with injected LAN latency — does not reproduce on a
@@ -4086,7 +4107,8 @@ label, so two chained Cross Products cannot express it.
     multiply-mode same-origin vae paints the line as the ERROR it will
     become at queue time, BEFORE the queue: the owner's v0.57.0 mismatch
     would have been visible on the node. Refresh follows the §6.3
-    controller idiom (throttled redraw-driven recompute) — no polling
+    controller idiom (throttled redraw-driven recompute; a change inside the
+    500 ms interval is counted at its end, never dropped) — no polling
     timers of its own, no window listeners (§7.5).
   - **Execution toast (`eps-run-multiplier-count`, the TRUTH):** `run()`
     logs and `send_sync`s `{node, steps, pairs, total}` the moment it
@@ -4164,6 +4186,16 @@ or more runs matching nothing still raises exactly as before -- that guard
 exists so a typo can never burn a queue as a silent 0-run success, and it
 is untouched. Fixed on the MATCHING side rather than the baking side
 deliberately: only that repairs images already saved.
+
+*Narrowed, but still two or more runs (v1.52.0).* With several models or
+images the pinned Notebook collapses only the TEXT axis, so `m2_i1_t3` was
+refused against `m1_i1_t1` / `m2_i1_t1`. `_names_run` ignores the number of
+an axis that is one long; every longer axis must be named and must match, and
+an axis the set does not have at all is refused. In `paired` mode the same
+drop leaves ONE pair, and `p2` now runs image 2 (and mask 2) with the prompt
+that is left, where it used to run image 1; a number beyond the images is
+refused. The estimator in
+`cross_sweep.js` applies the same rule.
 
 **Nested subgraphs (v1.2.0, owner ask 2026-10-03: "make sure all of the
 nodes that can control other nodes also looks into nested nodes"; §7.10).** The
@@ -4804,13 +4836,15 @@ hand-bypassing groups. Roadmap: `research/roadmap-eps-distributor.md`.
     safe for saved workflows** (every existing `origin_slot` still points at
     the same output); **LOWERING it would silently repoint live links, so it
     must never happen** — the same freeze §8 applies to class ids.
-  - **Grows only, never shrinks.** §6.4 CONVERGES (it also removes surplus
-    trailing empties); here a socket the user has already seen stays put,
-    because unlike an input an output can carry a user-typed rename that
-    removal would discard, and because `Outputs` is a hand-editable property
-    whose value would otherwise be fought over. Shrinking stays available, just
-    explicitly: lower `Outputs` by hand, subject to the refuse-if-wired rule
-    below. `MAX_OUTPUTS` is declared in BOTH `nodes_distributor.py` (the real
+  - **Converges back to `Outputs`** (since v0.89.0). The visible count is
+    derived on every pass as `max(Outputs, highest wired + 1)`, so unplugging
+    takes the grown sockets away again, down to the last output the user has
+    renamed or switched off: that stays, since its name and off state live on
+    it. Only a hand-lowered `Outputs` removes one of those. `Outputs` is only ever written by the
+    user: growth never stores a count, and the refuse-if-wired clamp below
+    writes the property only when the user edits it by hand (v1.52.0; it
+    used to fire on ordinary wiring too, storing 4 as soon as `out_4` was
+    wired). `MAX_OUTPUTS` is declared in BOTH `nodes_distributor.py` (the real
     sockets) and `distributor.js` (how far growth may reveal); a test imports
     the backend constant and asserts the frontend matches, because too low caps
     growth below sockets that exist and too high serializes an `origin_slot`
@@ -5963,8 +5997,9 @@ category "EPSNodes"; class id frozen once shipped (§8).
 
 **No duplicate blocks (v0.89.0, owner ask).** `appendBlock()` is the single
 choke point for adding to `blocks` and refuses a name already present;
-`parseBlocks()` dedupes on read too, so a hand-edited or pre-fix value with a
-repeat loads clean instead of double-rendering. The left pane marks an
+`parseBlocks()` dedupes on read too, and `adoptBlocksWidget()` writes the
+deduped list back to the widget (v1.52.0), because the run reads the widget:
+a pre-fix value with a repeat used to show once and run twice. The left pane marks an
 already-added row (dimmed + an `added` badge) and never attaches its
 double-click handler, so the gesture and the data guard agree rather than one
 silently overruling the other.
@@ -6196,8 +6231,10 @@ owner as multiple choice the same day:
 - **ComfyUI does not validate a wired dropdown value** (verified on core
   v0.36.0: `validate_inputs` checks list membership only for literal widget
   values, and `"*"` passes `validate_node_input` against anything). A wrong
-  value fails inside the consuming node at run time with that node's own
-  error. `rowProblem` is therefore the only early warning: the value box gets
+  value either fails inside the consuming node at run time with that node's
+  own error (a checkpoint name) or silently runs as another option (KSampler
+  with an unknown `sampler_name`/`scheduler`, rig-verified 2026-12-22).
+  `rowProblem` is therefore the only early warning: the value box gets
   `epsnc-row-value-bad`, a tooltip naming the input and some options, and one
   toast per distinct problem on blur. The same marker reports text sitting on
   a number row (reachable by a Universal State Apply or a hand edit), which
@@ -7321,7 +7358,10 @@ hotkeys). Zero matches renders a "No prompts match" row.
     expectation is i can either double click a name to rename in place, or if
     I change the name at the top of the notebook the item becomes savable and
     I can save with the new name"). Entries AND category headers support both:
-    - **In place:** double-click the row. An input replaces the row's label,
+    - **In place:** double-click the row (counted by `createDoubleTap` in
+      `group_helpers.js` as each tap completes: the list re-renders on
+      pointerup, so the browser never fires `dblclick` on these rows; the LoRA
+      State Controller's group headers work the same way). An input replaces the row's label,
       pre-selected; Enter commits, Esc cancels, clicking away commits.
     - **Editor header:** a NAME field at the top of the right pane always
       shows the active item's name. Editing it dirties the SAME Save button

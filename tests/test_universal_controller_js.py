@@ -1404,8 +1404,8 @@ def test_escape_enter_and_blur_all_route_through_a_real_end_of_edit(source: str)
     assert "} else if (event.key === 'Escape') {" in begin
     escape_branch = begin.split("} else if (event.key === 'Escape') {", 1)[1]
     assert "this._cancelCategoryRename()" in escape_branch
-    assert "input.addEventListener('blur', () => {" in begin
-    blur_branch = begin.split("input.addEventListener('blur', () => {", 1)[1]
+    assert "input.addEventListener('blur', (event) => {" in begin
+    blur_branch = begin.split("input.addEventListener('blur', (event) => {", 1)[1]
     assert "this._commitCategoryRename()" in blur_branch
 
     cancel = _method_body(source, "_cancelCategoryRename()")

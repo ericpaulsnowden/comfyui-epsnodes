@@ -507,7 +507,9 @@ export function openPreviewDialog(options) {
   const grouped = groupSkips(plan.skips)
 
   const connectBtn = attrEl('button', { class: 'eps-bc-btn primary', type: 'button' })
+  const groupBoxes = [] // {box, keys}: a heading box is ticked while all of its rows are
   const refresh = () => {
+    for (const { box, keys } of groupBoxes) box.checked = keys.every((key) => ticked.has(key))
     const outcome = selectionOutcome(plan, ticked)
     connectBtn.textContent = outcome.toApply.length ? `Connect ${outcome.toApply.length}` : 'Nothing to connect'
     connectBtn.disabled = outcome.toApply.length === 0 && outcome.leaveAlone.length === 0
@@ -532,6 +534,7 @@ export function openPreviewDialog(options) {
   for (const group of groupByOutput(plan.proposals)) {
     const groupBox = attrEl('input', { type: 'checkbox' })
     groupBox.checked = true
+    groupBoxes.push({ box: groupBox, keys: group.items.map((proposal) => proposal.key) })
     groupBox.addEventListener('change', () => {
       for (const proposal of group.items) {
         const box = boxes.get(proposal.key)

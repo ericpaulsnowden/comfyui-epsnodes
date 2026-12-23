@@ -118,11 +118,11 @@ section further down; this is the map.
 > See [examples/README.md](examples/README.md) for which need setup and
 > which just want a Run.
 
-## A note on ComfyUI's "New node design (beta)"
+## A note on ComfyUI's "Nodes 2.0" design
 
-ComfyUI is rolling out a new way of drawing nodes (Settings → search "new
-node design", the `Comfy.VueNodes` option — the app may prompt you to try
-it). Several EPS controls are **drawn directly on the node** — the per-row
+ComfyUI is rolling out a new way of drawing nodes (Settings → search "Nodes
+2.0"; older versions call it "New node design (beta)" — the app may prompt
+you to try it). Several EPS controls are **drawn directly on the node** — the per-row
 toggles on all four Switchers and the Distributor, the Resolution size readouts, the
 double-click renames — and the new design **does not run that drawing yet**,
 so those controls disappear while it's on. Nothing errors; they're just gone.
@@ -292,7 +292,8 @@ captions).
   running ComfyUI:** open the notebook there and tick **"Share this folder with
   remote browsers"** under the file path. The laptop can then read and edit it
   normally. Only that machine can grant it, and it grants exactly that one
-  folder — not its parent, not a similarly-named neighbour.
+  folder — not its parent, not a similarly-named neighbour. The box stays
+  there, ticked, on that machine: untick it to stop sharing.
 - **What won't work is a `smb://…` URL** typed into the file box. That's a
   file-manager *address*, not a filesystem path — no program (ComfyUI
   included) can open one, and the node says so plainly instead of failing
@@ -305,8 +306,9 @@ captions).
   nothing is written — you get *File changed on disk* with **Reload** /
   **Overwrite** to resolve it yourself. Writes are atomic, and the file's
   existing CRLF/LF style is preserved so cross-OS diffs stay clean. If a save
-  fails (read-only share, full disk, dropped mount) the panel gets an error
-  naming the file and the cause, and the previous file is left untouched.
+  fails (read-only file or share, full disk, dropped mount) you get an error
+  message naming the file and the cause, and the previous file is left
+  untouched. A save keeps the file's permissions.
 - The workflow stores only the file path + selected entry name — never the
   text. The file is the truth; the node is a view.
 
@@ -1074,8 +1076,10 @@ of it.
     of input, as number rows always have: several text inputs, or several
     dropdowns, but not a mix of the two. Use another row.
   - **Dropdowns need an exact match.** ComfyUI does not check a value that
-    arrives over a wire against the dropdown's list, so a typo only shows up as
-    an error inside that node when you run. To catch it earlier, the box gets a
+    arrives over a wire against the dropdown's list. Some nodes then stop the
+    run with an error (a misspelled checkpoint name does); others quietly use
+    a different option (KSampler does for a misspelled sampler or scheduler)
+    and the run looks fine. To catch it earlier, the box gets a
     red edge, its tooltip lists some of the valid options, and a warning pops
     up once when you leave the box.
   - **One line.** The box is a single line; long text scrolls sideways. Long
@@ -1124,7 +1128,7 @@ of it.
   haven't wired yet is still a plain number box, so type your `1` or `0` in it
   as a number, then wire it. **One row is one kind of thing:** a row that feeds
   an on/off input can't also feed a number input, and the other way round — the
-  wire is refused with a short message. Use another row. (Whole-number versus
+  wire won't connect. Use another row. (Whole-number versus
   decimal behaves exactly as it always did — that rule only separates on/off
   from numbers.)
   *Opened on an older EPSNodes?* The workflow loads, but the on/off rows show as
@@ -1152,9 +1156,8 @@ of it.
   the bottom used to add another empty row each time you did it. It now stays
   put — and a row you've actually named or given a number to still keeps its
   place when switched off.
-- **Drag it taller to see more rows.** The list of rows fills whatever height you
-  give the node, so a tall node shows more numbers at once and a short one
-  scrolls. Your chosen height sticks — adding a row or switching workflows
+- **Drag it taller for more room.** The node is always tall enough to show every
+  row, and you can make it taller. Your chosen height sticks — adding a row or switching workflows
   won't snap it back.
 
 - **Nothing resets when you switch workflows.** Names, numbers, which rows are
@@ -1221,9 +1224,7 @@ rewiring, no dragging bypass boxes around groups.
   there is always one spare socket waiting. Sixteen is the ceiling (a
   ComfyUI limit, not a preference — see below).
 - **Want fewer?** Right-click the node → Properties → `Outputs` and set the
-  number by hand. Growth never takes a socket away on its own, so a name you
-  typed or a wire you ran is never removed behind your back; and a socket
-  that still has a wire on it refuses to hide, with the number snapping back
+  number by hand. A socket that still has a wire on it refuses to hide, with the number snapping back
   and a message telling you which one. Only *trailing* sockets are ever added
   or removed, so the wires you already have never shift to a different
   output.
@@ -1433,9 +1434,9 @@ wire into save paths so results land in folders named by model.
     half, mirroring `2` and `1.5` on the way up. The readout shows it as
     `÷2`. `0` is still off.
   - **With no image wired** the multiplier scales the size you typed instead
-    (then `multiple_of` rounds it): `1000 × 1000` at `1.5` with
-    `multiple_of` 64 gives `1472 × 1472`, and the readout shows
-    `1472 x 1472 (1.5x of 1000 x 1000)`. The fields stay editable here.
+    (then `multiple_of` rounds it): `1024 × 1024` at `1.3` with
+    `multiple_of` 64 gives `1344 × 1344`, and the readout shows
+    `1344 x 1344 (1.3x of 1024 x 1024)`. The fields stay editable here.
   - **`original_width`/`original_height` with no image wired** now report
     the size you typed (after the ratio lock, before `multiple_of`
     rounding) instead of `0` — so a pure size-source node tells you both
@@ -1511,10 +1512,10 @@ dimensions. It replaces a resize node + a reroute + a get-image-size node.
 - **`copy from image`** (since v0.63.0): a button above the size fields (it
   shares a row with `rotate`, which swaps width and height) that
   fills `width`/`height` with the wired image's own pixel size in one click
-  — no reading the numbers off the panel and retyping them. It copies the
-  EXACT size (if you've set `multiple_of`, the Run rounds it just as it
-  would a size you typed), and it tells you why nothing happened if there's
-  no image wired, or if the one you wired hasn't loaded a preview yet.
+  — no reading the numbers off the panel and retyping them. If you've
+  set `multiple_of`, the copied size is rounded to it straight away, so the
+  fields always show the size the Run will use. If the image you wired hasn't
+  loaded a preview yet, it says so instead of doing nothing.
 - **`height` sits above `width`** (since v0.61.0) so the fields read in the
   same H-before-W order most model cards use. Old workflows load with their
   saved values intact — the values follow the field *names*, not the rows.
@@ -1689,11 +1690,11 @@ times to gather images, then send the whole set through a workflow at once.
     you so. **Copy (Clipspace)** works everywhere. For real OS image-copy, use
     the ComfyUI desktop app or open ComfyUI via `localhost`/`https`.
 
-- **Focus a frame, emit only it (v0.77.0).** Double-click a frame in the
+- **Focus a frame, emit only it (v0.77.0).** Click a frame in the
   grid to enlarge it — while it's focused, **Emit sends only that one
   image** (the `mode` widget's label says so: "1 focused, emitting only
-  it"), and the Run Multiplier counts exactly 1 image for it. Double-click
-  again to unfocus and Emit goes back to the whole buffer. A focused frame
+  it"), and the Run Multiplier counts exactly 1 image for it. Click the ✕ in
+  its corner, or press Escape, to go back to the grid and the whole buffer. A focused frame
   that no longer exists (deleted elsewhere, another machine) falls back to
   the full buffer with a logged warning — never a failed queue.
 - **The enlarged frame now stays enlarged across a tab switch.** Focus a
@@ -1737,7 +1738,8 @@ all reach across subgraph boundaries.
   trimmed down to just that one run. Its `solo_run` box still names the
   original coordinate from the bigger set, which no longer matches anything
   — so it used to fail on the first queue until you cleared the box by hand.
-  Now, when the workflow only has one run in it anyway, that run just goes.
+  Now, when the workflow only has one run in it anyway, that run just goes,
+  and with several models or images still in it, the box picks the right one.
   A genuine multi-run set with a mistyped token still refuses, so a typo
   can't quietly produce nothing.
 

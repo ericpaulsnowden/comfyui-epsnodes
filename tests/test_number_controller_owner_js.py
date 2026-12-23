@@ -383,6 +383,32 @@ row = rowsOf(nR)[0]
 row.enabledInput.checked = true; row.enabledInput.dispatch('change')
 out.convertedWired = cR.inputs[0].link != null
 
+// Universal State Apply: state A (row on, wired) saved, row switched off, then
+// A applied -- `values` is replaced wholesale by JSON that holds no memory
+{
+  const g = makeFakeGraph(); g.id = 'apply'
+  const c = makeFakeTargetNode(702, 'cfg', 'FLOAT'); g.register(c)
+  const n = makeFakeNode('{}', 701); g.register(n)
+  nc.attach(n)
+  n.connect(0, c, 0); n.__epsNcReload()
+  const stateA = n.widgets[0].value
+  const toggle = (on) => { const r = rowsOf(n)[0]; r.enabledInput.checked = on; r.enabledInput.dispatch('change') }
+  toggle(false)
+  const stateB = n.widgets[0].value
+  const apply = (json) => { n.widgets[0].value = json; n.__epsNcReload() }
+  const wired = () => c.inputs[0].link != null
+  out.applyWired = [wired()]
+  for (const s of [stateA, stateB, stateA]) { apply(s); out.applyWired.push(wired()) }
+  // unplugged by hand while on: applying the "on" state again must not replug
+  c.disconnectInput(0); n.__epsNcReload()
+  apply(stateA)
+  out.applyAfterHandUnplug = wired()
+  // a state saved before the row was ever touched has no entry for it at all
+  n.connect(0, c, 0); n.__epsNcReload(); toggle(false)
+  out.applyEmpty = [wired()]
+  for (const s of ['{}', stateA]) { apply(s); out.applyEmpty.push(wired()) }
+}
+
 console.log(JSON.stringify(out))
 """
 
@@ -462,3 +488,15 @@ def test_converting_a_node_into_a_subgraph_with_its_target_keeps_the_memory(
     assert "graph" not in result["rootStamp"]  # root memory carries no graph id
     assert result["convertedStamp"]["graph"] == "sub-new"
     assert result["convertedWired"] is True
+
+
+def test_applying_a_state_saved_with_the_row_on_puts_the_wire_back(result: dict) -> None:
+    assert result["applyWired"] == [False, True, False, True]
+
+
+def test_a_state_without_the_row_has_it_on_and_puts_the_wire_back(result: dict) -> None:
+    assert result["applyEmpty"] == [False, True, True]
+
+
+def test_applying_an_on_state_never_replugs_a_wire_pulled_by_hand(result: dict) -> None:
+    assert result["applyAfterHandUnplug"] is False

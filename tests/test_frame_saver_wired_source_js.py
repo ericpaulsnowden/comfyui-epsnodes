@@ -36,8 +36,21 @@ const stub = (name) => new Proxy(function () {}, {
     : p === 'children' ? [] : stub(p),
   set: () => true, apply: () => stub('r'),
 })
+// A stub that remembers what was put on it: its text, class and listeners.
+const made = []
+const element = () => {
+  const seen = { on: {} }
+  const base = stub('el')
+  const proxy = new Proxy(function () {}, {
+    get: (t, p) => p === 'addEventListener' ? (type, fn) => { (seen.on[type] ??= []).push(fn) }
+      : p in seen ? seen[p] : base[p],
+    set: (t, p, v) => { seen[p] = v; return true }, apply: () => stub('r'),
+  })
+  made.push({ seen, proxy })
+  return proxy
+}
 globalThis.document = {
-  createElement: () => stub('el'), getElementById: () => null, head: stub('head'),
+  createElement: () => element(), getElementById: () => null, head: stub('head'),
   body: stub('body'), createTextNode: () => stub('t'),
   addEventListener() {}, removeEventListener() {},
 }
@@ -176,6 +189,32 @@ const out = {}
   out.emptyThenPicked = probed()
 }
 
+// ---- what the panel says and does while only a wire feeds it ----
+{
+  made.length = 0
+  const { app } = await import('./scripts/app.js')
+  const graph = makeGraph()
+  const loader = makeLoadVideo(graph, 1, 'a.mp4')
+  const node = makeSaver(graph, 2)
+  saver.attach(node)
+  node.onAdded?.(graph)
+  await settle()
+  const counter = made.find((m) => m.seen.className === 'epsfs-counter').seen
+  const unwired = counter.textContent
+  wire(graph, loader, node)
+  await settle()
+  const drops = node.widgets.filter((w) => w.element).map((w) => {
+    const { on } = made.find((m) => m.proxy === w.element).seen
+    app.dragOverNode = null
+    let prevented = false
+    const event = { dataTransfer: { items: [{ kind: 'file' }] }, preventDefault() { prevented = true } }
+    for (const fn of on.dragover ?? []) fn(event)
+    for (const fn of on.drop ?? []) fn(event)
+    return prevented && app.dragOverNode === node
+  })
+  out.panel = { unwired, wired: counter.textContent, drops }
+}
+
 out.warnings = warnings.filter((w) => w.includes('frame_saver'))
 process.stdout.write('\nRESULT:' + JSON.stringify(out))
 """
@@ -255,3 +294,14 @@ def test_the_first_file_picked_in_an_empty_load_video_is_noticed(probe: dict) ->
 
 def test_no_frame_saver_warnings(probe: dict) -> None:
     assert probe["warnings"] == []
+
+
+def test_the_counter_shows_the_frame_when_only_a_wire_feeds_it(probe: dict) -> None:
+    assert probe["panel"]["unwired"] == "No video selected"
+    assert probe["panel"]["wired"] == "Frame 0 / 48"
+
+
+def test_a_file_dropped_on_any_part_of_the_panel_goes_to_this_node(probe: dict) -> None:
+    """Core reads ``app.dragOverNode`` at the drop; the panel's own elements
+    cover the canvas that normally sets it."""
+    assert probe["panel"]["drops"] == [True, True, True]
