@@ -956,9 +956,16 @@ function convergeImageInputs(node) {
     // Highest array index first: removeInput() splices node.inputs by
     // POSITION, so removing high-to-low keeps the remaining queued
     // indices valid.
-    const removeIdxs = trailingEmpties.map((entry) => entry.idx).sort((a, b) => b - a)
+    // The spare that is already there STAYS, in its place: a re-added one
+    // lands behind the hidden `toggles` widget's own input slot, which
+    // litegraph then hit-tests first at almost the same spot, so a wire
+    // dropped on row 1's dot went nowhere once the last row was unplugged.
+    const surplus = trailingEmpties.filter((entry) => entry.n !== desiredSpareN)
+    const removeIdxs = surplus.map((entry) => entry.idx).sort((a, b) => b - a)
     for (const idx of removeIdxs) node.removeInput(idx)
-    addImageInput(node, desiredSpareN, entries[0].input)
+    if (surplus.length === trailingEmpties.length) {
+      addImageInput(node, desiredSpareN, entries[0].input)
+    }
   }
 
   // Slots restored from a saved workflow never went through addImageInput,

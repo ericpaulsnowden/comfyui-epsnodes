@@ -117,11 +117,11 @@ section further down; this is the map.
 > [examples/README.md](examples/README.md) for which need setup and which
 > just want a Run.
 
-## A note on ComfyUI's "New node design (beta)"
+## A note on ComfyUI's "Nodes 2.0" design
 
-ComfyUI is rolling out a new way of drawing nodes (Settings → search "new
-node design", the `Comfy.VueNodes` option — the app may prompt you to try
-it). Several EPS controls are **drawn directly on the node** — the per-row
+ComfyUI is rolling out a new way of drawing nodes (Settings → search "Nodes
+2.0"; older versions call it "New node design (beta)" — the app may prompt
+you to try it). Several EPS controls are **drawn directly on the node** — the per-row
 toggles on all four Switchers and the Distributor, the Resolution size readouts, the
 double-click renames — and the new design **does not run that drawing yet**,
 so those controls disappear while it's on. Nothing errors; they're just gone.
@@ -1509,11 +1509,11 @@ times to gather images, then send the whole set through a workflow at once.
     you so. **Copy (Clipspace)** works everywhere. For real OS image-copy, use
     the ComfyUI desktop app or open ComfyUI via `localhost`/`https`.
 
-- **Focus a frame, emit only it (v0.77.0).** Double-click a frame in the
+- **Focus a frame, emit only it (v0.77.0).** Click a frame in the
   grid to enlarge it — while it's focused, **Emit sends only that one
   image** (the `mode` widget's label says so: "1 focused, emitting only
-  it"), and the Run Multiplier counts exactly 1 image for it. Double-click
-  again to unfocus and Emit goes back to the whole buffer. A focused frame
+  it"), and the Run Multiplier counts exactly 1 image for it. Click the ✕ in
+  its corner, or press Escape, to go back to the grid and the whole buffer. A focused frame
   that no longer exists (deleted elsewhere, another machine) falls back to
   the full buffer with a logged warning — never a failed queue.
 - **The enlarged frame now stays enlarged across a tab switch.** Focus a
@@ -1553,7 +1553,8 @@ times to gather images, then send the whole set through a workflow at once.
   trimmed down to just that one run. Its `solo_run` box still names the
   original coordinate from the bigger set, which no longer matches anything
   — so it used to fail on the first queue until you cleared the box by hand.
-  Now, when the workflow only has one run in it anyway, that run just goes.
+  Now, when the workflow only has one run in it anyway, that run just goes,
+  and with several models or images still in it, the box picks the right one.
   A genuine multi-run set with a mistyped token still refuses, so a typo
   can't quietly produce nothing.
 
