@@ -213,6 +213,35 @@ def _sidecar_mtime_token(context: LibraryContext, resolved: str) -> str:
         return "-"
 
 
+def selection_stack(
+    context: LibraryContext, selection: str
+) -> tuple[list[tuple[str, float, float]], str]:
+    """The ``(lora_stack, trigger_words)`` a ``selection`` value applies.
+
+    Used by the picker itself and by an EPS Apply LoRA Set that follows a
+    picker (FORMAT.md §6.2), so both apply exactly the same loras.
+    """
+    stack: list[tuple[str, float, float]] = []
+    trigger_texts: list[str] = []
+    for row in _parse_selection(selection):
+        if not row["on"]:
+            continue
+        resolved = sets_store.resolve_lora(context, row["file"])
+        if resolved is None:
+            logger.warning(
+                "EPSNodes: lora %r in EPS LoRA Picker selection could "
+                "not be resolved; skipping",
+                row["file"],
+            )
+            continue
+        strength_clip = (
+            row["strength"] if row["strength_clip"] is None else row["strength_clip"]
+        )
+        stack.append((resolved, row["strength"], strength_clip))
+        trigger_texts.append(_sidecar_trigger_text(context, resolved))
+    return stack, ", ".join(text for text in trigger_texts if text)
+
+
 class EPSLoraPicker:
     """Browse/favorite/recall loras from a panel and build a stack (§6.13).
 
@@ -392,29 +421,11 @@ class EPSLoraPicker:
             )
             return model, clip, [], "", ""
 
-        stack: list[tuple[str, float, float]] = []
-        trigger_texts: list[str] = []
-        for row in _parse_selection(selection):
-            if not row["on"]:
-                continue
-            resolved = sets_store.resolve_lora(context, row["file"])
-            if resolved is None:
-                logger.warning(
-                    "EPSNodes: lora %r in EPS LoRA Picker selection could "
-                    "not be resolved; skipping",
-                    row["file"],
-                )
-                continue
-            strength_clip = (
-                row["strength"] if row["strength_clip"] is None else row["strength_clip"]
-            )
-            stack.append((resolved, row["strength"], strength_clip))
-            trigger_texts.append(_sidecar_trigger_text(context, resolved))
+        stack, trigger_words = selection_stack(context, selection)
 
         if model is not None or clip is not None:
             model, clip = nodes_sets.LoraLibraryApplySet._apply_stack(
                 context, model, clip, stack
             )
 
-        trigger_words = ", ".join(text for text in trigger_texts if text)
         return model, clip, stack, trigger_words, nodes_sets._loras_text(stack)

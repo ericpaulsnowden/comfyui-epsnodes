@@ -1035,8 +1035,19 @@ pin sync.
 - **`mirrors loader` tag (owner ask 2026-07-19c: "set different EPS Apply LoRA Set nodes to different Power Lora Loaders as targets"; since v0.64.0 the tag may name an EPS LoRA Picker too, anywhere in the workflow — candidates walk subgraphs and labels carry path ids, `#3:2`-style, matching §6.3's target combo).** A FRONTEND-ONLY
   combo widget (added by `sets.js` on nodeCreated; the server never sees
   it) listing the graph's PLL nodes plus `"(any)"` (default). It's a
-  GROUPING TAG for §6.3's selective Push — it does not change what the
-  node executes (states still come from the file). Serialized with the
+  GROUPING TAG for §6.3's selective Push — naming a Power Lora Loader does
+  not change what the node executes (states still come from the file).
+  **Naming an EPS LoRA Picker does (v0.110.30, owner report and decision
+  2026-12-22: "picker always wins"):** at queue time `sets.js` gives the
+  `pinned_state` widget a `serializeValue` that finds the picker by path id
+  and sends `{"format": 1, "picker": {"loras": [<the picker's rows>]}}`.
+  `apply()` runs those rows through `nodes_picker.selection_stack` (the
+  picker's own code), then `strength_scale`; `set` and `loader_slot` are not
+  read, and an empty list applies nothing. Order: image pin, then picker,
+  then `set`. The widget's own value stays `""`, so the saved workflow holds
+  only the tag; EPS Save Image skips a node whose `pinned_state` is filled,
+  and the image's workflow already carries the picker's rows. `scope` is not
+  sent. `IS_CHANGED` uses the picker's token (rows + sidecar mtimes). Serialized with the
   node (appended after the server widgets — appended-last consistently so
   positional restore stays aligned); stores the tagged PLL's node id,
   displayed by title; tolerates the id disappearing (falls back to

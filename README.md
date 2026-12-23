@@ -602,8 +602,9 @@ favorites or recently-used anywhere in the ecosystem.
   lists pickers in its target dropdown right next to Power Lora Loaders —
   including pickers nested inside subgraphs — so you can capture a
   picker's selection as a named state, apply states back into it, and
-  Push to Apply Set nodes tagged to it. Apply Set's `mirrors loader` tag
-  can name a picker too.
+  Push to Apply Set nodes tagged to it. Name a picker in Apply Set's
+  `mirrors loader` and that node applies the picker's loras directly, no
+  wire needed.
 - **Scope is per-workflow.** Pin a folder and the browser shows only it
   and its subfolders — the pin saves **into the workflow file**, so the
   character workflow opens scoped to `characters/`, the style workflow to
@@ -706,11 +707,25 @@ LOW branch, each with its own state.) Outputs:
 edge-case override that's **hidden by default** so the node passes the set's
 own strengths straight through; reveal it with right-click → Properties →
 `Show strength scale`.
-A frontend-only **`mirrors loader`** dropdown on the node (default `(any)`)
-tags it to one Power Lora Loader or EPS LoRA Picker in the graph — a grouping
-tag for the State Controller's **Push State**: a controller targeting that
-loader pushes only to Apply nodes tagged to it, while `(any)` follows every
-push. The tag never changes what executes — states still come from the file.
+The **`mirrors loader`** dropdown on the node (default `(any)`) names one
+loader in the workflow:
+
+- **An EPS LoRA Picker (v0.110.30): the node applies that picker's current
+  loras**, with no wire between them. Change a lora in the picker and the next
+  run uses it. It works when the two are at the same level, when the node is
+  inside a subgraph and the picker outside, and the other way round. The
+  picker wins over a state chosen in `set` (which then reads `set (ignored:
+  using the picker)`), an empty picker applies no loras, and muting the picker
+  does not stop it from being used. `strength_scale` still applies, and
+  `trigger_words` come from the picker's loras. Set it back to `(any)` to use
+  the saved state. A state pinned from an image still wins until you Unpin.
+  Moving the picker into or out of a subgraph gives it a new id: the node
+  tells you it lost its picker, and you choose it again.
+- **A Power Lora Loader:** only a grouping tag for the State Controller's
+  **Push State**. A controller targeting that loader pushes only to Apply nodes
+  tagged to it, while `(any)` follows every push. The loras still come from the
+  state in `set`.
+
 States are JSON files in `<library folder>/sets/` — captured from a Power
 Lora Loader by the State Controller, created via the API, or hand-edited. Loras
 referenced by a set resolve **separator-insensitively** with a unique-

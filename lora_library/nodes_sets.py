@@ -17,6 +17,9 @@ and ``apply`` runs THAT set dict through the same normalize/apply path as
 a loaded file (``loader_slot`` semantics unchanged) without reading the
 sets folder. A malformed pin logs a warning and falls back to live; the
 frontend shows the pinned rows on the node with a one-click unpin.
+
+**Following a picker (v0.110.30):** the same input carries the rows of the
+EPS LoRA Picker named in ``mirrors loader``; see :func:`parse_followed_picker`.
 """
 
 from __future__ import annotations
@@ -100,6 +103,25 @@ def parse_pinned_state(raw: Any) -> dict[str, Any] | None:
         "set": set_data,
         "source": source if isinstance(source, dict) else {},
     }
+
+
+def parse_followed_picker(raw: Any) -> str | None:
+    """The EPS LoRA Picker selection a run follows, or ``None``.
+
+    When ``mirrors loader`` names a picker, the frontend (``sets.js``) sends
+    ``{"format": 1, "picker": {"loras": [...]}}`` in ``pinned_state`` at
+    queue time: the picker's rows at that moment. Returned as the JSON
+    string ``nodes_picker`` parses, so row handling lives in one place.
+    """
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return None  # parse_pinned_state logs it
+    if not isinstance(data, dict) or not isinstance(data.get("picker"), dict):
+        return None
+    return json.dumps(data["picker"])
 
 
 def make_pin(
@@ -226,7 +248,9 @@ class LoraLibraryApplySet:
         "rather than failing the run. The EPS Lora Loader State "
         "Controller's Push State button can point this node (or every "
         "Apply Set at once) at a state; the node's 'mirrors loader' tag "
-        "scopes which pushes it follows."
+        "scopes which pushes it follows. Name an EPS LoRA Picker there and "
+        "the node applies that picker's current loras instead of the set, "
+        "with no wire between them."
     )
 
     #: §6.16 state registry (v0.83.0): the widgets a Universal State
@@ -382,6 +406,12 @@ class LoraLibraryApplySet:
         # token alone can't see that (FORMAT.md §6.2/§4.1). The pin value
         # (M3) is folded in verbatim: setting, changing or clearing a pin
         # re-executes even when nothing else moved.
+        followed = parse_followed_picker(pinned_state)
+        if followed is not None:
+            from . import nodes_picker  # imports this module, so not at the top
+
+            # The picker's own token also notices an edited trigger-word file.
+            return f"picker:{strength_scale}:{nodes_picker.EPSLoraPicker.IS_CHANGED(followed)}"
         return (
             f"{set}:{_set_file_token(_context, set)}:{strength_scale}:{loader_slot}"
             f":{pinned_state}"
@@ -396,6 +426,16 @@ class LoraLibraryApplySet:
         clip: Any = None,
         pinned_state: str = "",
     ) -> tuple[Any, Any, list[tuple[str, float, float]], str, str]:
+        followed = parse_followed_picker(pinned_state)
+        if followed is not None and _context is not None:
+            from . import nodes_picker  # imports this module, so not at the top
+
+            rows, trigger_words = nodes_picker.selection_stack(_context, followed)
+            stack = [(f, m * strength_scale, c * strength_scale) for f, m, c in rows]
+            if model is not None or clip is not None:
+                model, clip = self._apply_stack(_context, model, clip, stack)
+            return model, clip, stack, trigger_words, _loras_text(stack)
+
         # Provenance M3 (FORMAT.md §6.2): a pin wins outright -- its set
         # dict (already normalized by parse_pinned_state, the same
         # validation a loaded file gets) goes through the identical
@@ -403,7 +443,7 @@ class LoraLibraryApplySet:
         # never read (the file may have been edited or deleted since the
         # image was saved; that is the whole point). A malformed pin
         # already warned inside parse_pinned_state and reads live below.
-        pin = parse_pinned_state(pinned_state)
+        pin = None if followed is not None else parse_pinned_state(pinned_state)
         if pin is None and set in ("None", ""):
             return model, clip, [], "", ""
 
