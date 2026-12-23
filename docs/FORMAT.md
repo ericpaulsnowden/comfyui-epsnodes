@@ -5102,9 +5102,15 @@ model/CLIP/VAE from one checkpoint must never drift out of alignment.
   load failure (corrupt file) propagates like the core loader's would.
   Repeat queues don't re-load: ComfyUI caches node OUTPUTS by input hash, so
   an unchanged `selection` never re-runs execute at all.
-- **`VALIDATE_INPUTS`** re-checks names against the live checkpoints list
-  and fails the QUEUE naming the unknown files (live-verified: the 400
-  carries "unknown checkpoint file(s) ... nope/not-real.safetensors").
+- **`VALIDATE_INPUTS`** fails the QUEUE, naming the files, only when EVERY
+  ticked name is unknown (owner decision 2026-12-22, v1.53.0; it refused on
+  the first unknown name before). With some left, `execute` skips the missing
+  ones. `IS_CHANGED` = the files the names resolve to right now, so a file put
+  back on disk joins the next run; it also sends `eps-checkpoint-switcher-missing`
+  `{missing: [names]}` to the queueing client (a warning toast), because core
+  calls it on every run and `execute` only when nothing is cached (with
+  `--cache-none` core never calls it, and only the log line remains). A listed
+  link whose target is gone counts as missing.
   Degrades to True whenever `folder_paths` is unavailable (bare import).
 - **Route** `GET /eps_ckpt/checkpoints` → `{"checkpoints": [...]}` feeds the
   panel; no loopback gate (same list `/object_info` already exposes to every
