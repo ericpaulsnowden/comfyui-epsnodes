@@ -3916,6 +3916,15 @@ exists so a typo can never burn a queue as a silent 0-run success, and it
 is untouched. Fixed on the MATCHING side rather than the baking side
 deliberately: only that repairs images already saved.
 
+*Narrowed, but still two or more runs (v0.110.31).* With several models or
+images the pinned Notebook collapses only the TEXT axis, so `m2_i1_t3` was
+refused against `m1_i1_t1` / `m2_i1_t1`. `_names_run` ignores the number of
+an axis that is one long; every longer axis must be named and must match, and
+an axis the set does not have at all is refused. In `paired` mode the same
+drop leaves ONE pair, and `p2` now runs image 2 (and mask 2) with the prompt
+that is left, where it used to run image 1. The estimator in
+`cross_sweep.js` applies the same rule.
+
 ### §6.11 `EPSDistributor` (display: "EPS Distributor") — one in, N gated out
 
 **A manual resize was discarded on the next tab switch (§7.9, tab-switch

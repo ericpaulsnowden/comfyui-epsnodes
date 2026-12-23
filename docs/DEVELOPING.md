@@ -157,7 +157,7 @@ tab switch, undo and reload, so nothing the user authored may live only there (�
   `loadedGraphNode` was checked on 1.48.7 and `beforeRegisterVueAppNodeDefs` on 1.45.21 (comments in
   `web/lora_library.js`).
 - Classic nodes vs the new node design (Vue nodes): the user-facing caveat is the README section
-  `A note on ComfyUI's "New node design (beta)"`; the mechanism is §7.5. Hand-drawn controls
+  `A note on ComfyUI's "Nodes 2.0" design`; the mechanism is §7.5. Hand-drawn controls
   (Switcher/Distributor toggles, Resolution's canvas-only hooks) do not run in Vue mode, and plumbing widgets
   stay hidden there only because `INPUT_TYPES` options carry `"hidden": True` (pinned by
   `tests/test_vue_nodes_compat.py`).
