@@ -986,11 +986,11 @@ class TestSetsPinWiring:
         view = _function_body(sets_source, "applyPinView(state)")
         assert "pinnedStateBadgeText(state.pin, status)" in view
         assert "pinnedRowsSummary(state.pin.set)" in view
-        assert "markSetComboInactive(state, pinned)" in view
-        combo = _function_body(sets_source, "markSetComboInactive(state, pinned)")
-        assert "widget.label = SET_COMBO_PINNED_LABEL" in combo
+        assert "syncSetCombo(state.node)" in view
+        combo = _function_body(sets_source, "syncSetCombo(node)")
+        assert "widget.label = pinned ? SET_COMBO_PINNED_LABEL" in combo
         assert "widget.disabled = true" in combo
-        assert "widget.tooltip = SET_COMBO_PINNED_TOOLTIP" in combo
+        assert "widget.tooltip = pinned ? SET_COMBO_PINNED_TOOLTIP" in combo
         assert "state.setWidgetOriginal = null" in combo  # restored on unpin
         assert "const SET_COMBO_PINNED_LABEL = 'set (ignored while pinned)'" in sets_source
         assert "const SET_COMBO_PINNED_TOOLTIP = 'ignored while pinned'" in sets_source

@@ -21,9 +21,11 @@
  * Apply node, appended AFTER the server widgets (`set`, `strength_scale`)
  * on every `nodeCreated`. It is a pure GROUPING TAG read by controller.js's
  * selective Push State (`selectPushTargets()`/`mirrorsTagMatches()` there)
- * — it never changes what this node executes, and the server never sees it
- * (not a Python-declared widget, so it never appears in `INPUT_TYPES` or
- * the API prompt).
+ * — naming a Power Lora Loader never changes what this node executes.
+ * Naming an EPS LoRA Picker DOES (v1.51.0, owner report 2026-12-22: "I
+ * have the lora picker chosen by name but ... it doesn't impact the image"):
+ * `followedPicker()` + `wireFollowSerialize()` send that picker's current
+ * rows with the run, in the `pinned_state` input, and they win over `set`.
  *
  * Positional-restore safety ("append LAST", FORMAT.md §6.2): litegraph
  * saves `widgets_values[i]` at each widget's own array INDEX and restores
@@ -140,7 +142,7 @@
  * token-guarded): "matches current state" / "differs from current state" /
  * "state no longer exists" (404) / "current state unavailable" (other
  * failure) / "checking current state…" while in flight. The `set` combo
- * stays visible but is marked inactive while pinned (`markSetComboInactive`:
+ * stays visible but is marked inactive while pinned (`syncSetCombo`:
  * label "set (ignored while pinned)", disabled, tooltip "ignored while
  * pinned") and restored on unpin. Unpin writes `""` through the widget's
  * value + callback, toasts "Unpinned — back to the live state", and the
@@ -205,9 +207,15 @@ const PIN_ROW_HEIGHT = 36
  * when the widget instance doesn't expose `margin`. */
 const DOM_WIDGET_MARGIN_FALLBACK = 10
 const PIN_STYLE_TAG_ID = 'eps-apply-set-pin-styles'
-/** The `set` combo's painted label/tooltip while pinned (restored on unpin). */
+/** The `set` combo's painted label/tooltip while something else decides the
+ * loras (restored when it no longer does). */
 const SET_COMBO_PINNED_LABEL = 'set (ignored while pinned)'
 const SET_COMBO_PINNED_TOOLTIP = 'ignored while pinned'
+const SET_COMBO_FOLLOWING_LABEL = 'set (ignored: using the picker)'
+const SET_COMBO_FOLLOWING_TOOLTIP =
+  'This node applies the loras of the EPS LoRA Picker named in "mirrors loader". Set that to (any) to use a saved state again.'
+const MIRRORS_TOOLTIP =
+  'Name an EPS LoRA Picker and this node applies that picker\'s current loras, with no wire needed. Name a Power Lora Loader to limit which Push State buttons reach this node.'
 
 /** §7.4 freshness beats thrift here, but don't hammer on every redraw. */
 const REFRESH_THROTTLE_MS = 2000
@@ -353,7 +361,7 @@ function pllIdFromLabel(label) {
  */
 function attachMirrorsWidget(node) {
   if ((node.widgets ?? []).some((w) => w.name === MIRRORS_WIDGET_NAME)) return
-  const widget = node.addWidget('combo', MIRRORS_WIDGET_NAME, MIRRORS_ANY_VALUE, () => {}, {
+  const widget = node.addWidget('combo', MIRRORS_WIDGET_NAME, MIRRORS_ANY_VALUE, () => syncSetCombo(node), {
     values: [MIRRORS_ANY_VALUE] // placeholder; replaced below once `widget` exists — same two-step idiom attachApplySetBehavior() already uses for the `set` combo.
   })
   // v0.68.1: PURE -- rebuilt on dropdown open (both renderers), no writes.
@@ -371,6 +379,65 @@ function attachMirrorsWidget(node) {
   // value IS the label here, so an identity mapper keeps the per-draw
   // display O(1) and leaves the graph walk to the open path only.
   widget.options.getOptionLabel = (value) => (value == null ? '' : String(value))
+  widget.tooltip = MIRRORS_TOOLTIP
+}
+
+/** The live EPS LoRA Picker this node's `mirrors loader` names, at any
+ * nesting level, or null for "(any)", a Power Lora Loader, or a picker that
+ * is gone. */
+function followedPicker(node) {
+  const pathId = pllIdFromLabel(findWidgetByName(node, MIRRORS_WIDGET_NAME)?.value)
+  if (pathId == null) return null
+  // Compared as whole ids: an imported API-format workflow has no subgraphs,
+  // but its root nodes keep ids like "9:2".
+  const target = api.walkLiveNodes(app.graph).find((live) => live.pathId === pathId)?.node
+  const cls = target?.comfyClass ?? target?.constructor?.comfyClass ?? target?.type
+  return cls === PICKER_NODE_CLASS ? target : null
+}
+
+/** True for the `{format, picker}` value `pinnedStateForRun()` builds. */
+function isPickerRows(raw) {
+  try {
+    return !!JSON.parse(raw)?.picker
+  } catch {
+    return false // "" (live) or not JSON
+  }
+}
+
+/**
+ * What the run gets in `pinned_state` (pure; exported for tests): a real pin
+ * wins, then the followed picker's rows, else the widget's own value --
+ * except picker rows left there by importing an API-format workflow, which
+ * restores what a past run was sent; those are dropped. The
+ * picker's folder `scope` is left out -- it is view state, and sending it
+ * would re-run the node on every re-scope.
+ * @param {unknown} pinnedRaw the `pinned_state` widget's value
+ * @param {unknown} pickerSelection the followed picker's `selection` value,
+ *   or null when the node follows no picker
+ */
+export function pinnedStateForRun(pinnedRaw, pickerSelection) {
+  if (parsePinnedState(pinnedRaw)) return pinnedRaw
+  if (pickerSelection == null) return isPickerRows(pinnedRaw) ? '' : pinnedRaw
+  let loras = []
+  try {
+    const parsed = JSON.parse(String(pickerSelection) || '{}')
+    if (Array.isArray(parsed?.loras)) loras = parsed.loras
+  } catch (error) {
+    api.warn('the followed LoRA Picker has an unreadable selection; applying no loras', error)
+  }
+  return JSON.stringify({ format: 1, picker: { loras } })
+}
+
+/** Resolve the followed picker when the run is queued. Only the run's prompt
+ * sees this value; the saved workflow keeps the widget's own. */
+function wireFollowSerialize(node) {
+  const widget = findWidgetByName(node, PINNED_STATE_WIDGET_NAME)
+  if (!widget) return
+  widget.serializeValue = () => {
+    const picker = followedPicker(node)
+    const selection = picker ? String(findWidgetByName(picker, 'selection')?.value ?? '') : null
+    return pinnedStateForRun(widget.value, selection)
+  }
 }
 
 /** v0.68.1: the `mirrors loader` self-heal (FORMAT.md §6.2 "tolerates the
@@ -383,7 +450,20 @@ function healMirrorsTags() {
     const widget = (node.widgets ?? []).find((w) => w.name === MIRRORS_WIDGET_NAME)
     if (!widget) continue
     const id = pllIdFromLabel(widget.value)
-    if (id != null && !liveIds.has(id)) widget.value = MIRRORS_ANY_VALUE
+    if (id != null && !liveIds.has(id)) {
+      const wasFollowing = findWidgetByName(node, WIDGET_NAME)?.label === SET_COMBO_FOLLOWING_LABEL
+      const lost = widget.value
+      widget.value = MIRRORS_ANY_VALUE
+      // The image changes with this, so say it (moving a picker into or out
+      // of a subgraph gives it a new id and lands here too).
+      if (wasFollowing) {
+        toastInfo(
+          'EPS Apply LoRA Set lost its LoRA Picker',
+          `"${lost}" was moved or deleted. Pick it again in "mirrors loader"; until then the node uses its "set" dropdown.`
+        )
+      }
+    }
+    syncSetCombo(node)
   }
 }
 
@@ -907,7 +987,7 @@ function syncPinFromWidget(state) {
 function applyPinView(state) {
   const pinned = !!state.pin
   setPinRowVisible(state, pinned)
-  markSetComboInactive(state, pinned)
+  syncSetCombo(state.node)
   if (pinned) {
     const status = state.driftStatus
     state.badgeEl.textContent = pinnedStateBadgeText(state.pin, status)
@@ -996,27 +1076,30 @@ async function fetchPinDrift(state) {
   applyPinView(state)
 }
 
-/** The `set` combo stays visible but reads inactive while pinned -- label
- * "set (ignored while pinned)", disabled (greyed, not clickable: its value
- * would not execute anyway), tooltip "ignored while pinned"; everything is
- * put back exactly on unpin. Label/disabled are litegraph widget fields the
- * Vue renderer reads too; the combo's VALUE is never touched. */
-function markSetComboInactive(state, pinned) {
-  const widget = findWidgetByName(state.node, WIDGET_NAME)
-  if (!widget) return
-  if (pinned) {
+/** The `set` combo stays visible but reads inactive while a pin or a followed
+ * picker decides the loras -- a label saying why, disabled (greyed, not
+ * clickable: its value would not execute anyway), a tooltip; everything is
+ * put back exactly afterwards. Label/disabled are litegraph widget fields
+ * the Vue renderer reads too; the combo's VALUE is never touched. */
+function syncSetCombo(node) {
+  const state = node.__epsSetsPin
+  const widget = findWidgetByName(node, WIDGET_NAME)
+  if (!state || !widget) return
+  const pinned = !!state.pin
+  if (pinned || followedPicker(node)) {
     if (!state.setWidgetOriginal) {
       state.setWidgetOriginal = { label: widget.label, disabled: widget.disabled, tooltip: widget.tooltip }
     }
-    widget.label = SET_COMBO_PINNED_LABEL
+    widget.label = pinned ? SET_COMBO_PINNED_LABEL : SET_COMBO_FOLLOWING_LABEL
     widget.disabled = true
-    widget.tooltip = SET_COMBO_PINNED_TOOLTIP
+    widget.tooltip = pinned ? SET_COMBO_PINNED_TOOLTIP : SET_COMBO_FOLLOWING_TOOLTIP
   } else if (state.setWidgetOriginal) {
     widget.label = state.setWidgetOriginal.label
     widget.disabled = state.setWidgetOriginal.disabled
     widget.tooltip = state.setWidgetOriginal.tooltip
     state.setWidgetOriginal = null
   }
+  node.graph?.setDirtyCanvas(true, true)
 }
 
 /** Lift the node by the row once when a pin appears; give it back on unpin;
@@ -1059,6 +1142,7 @@ function attachPinBehavior(node) {
   const state = attachPinBadge(node)
   if (!state) return
   hidePinnedStateWidget(node)
+  wireFollowSerialize(node)
   wirePinnedStateWidget(node, state)
   wirePinConfigureSync(node, state)
   // A fresh node holds "" (no-op); a restored node's value lands in
