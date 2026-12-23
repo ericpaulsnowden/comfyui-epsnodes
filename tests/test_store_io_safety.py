@@ -589,3 +589,30 @@ def test_a_file_marked_read_only_is_never_overwritten(writer, tmp_path: Path) ->
         target.chmod(0o644)
     write(target, "new")
     assert read(target) == "new"
+
+
+@posix_modes
+@pytest.mark.parametrize("mount", ["no_chmod", "no_rename_at_all"])
+def test_a_private_file_never_becomes_readable_by_others(
+    writer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mount: str
+) -> None:
+    write, read = writer
+    target = tmp_path / "loras.md"
+    write(target, "old")
+    target.chmod(0o600)
+
+    def refuse(*args, **kwargs):
+        raise PermissionError(1, "Operation not permitted")
+
+    def exists(src, dst):
+        raise FileExistsError(17, "File exists", str(dst))
+
+    monkeypatch.setattr(os, "chmod", refuse)
+    if mount == "no_rename_at_all":
+        monkeypatch.setattr(os, "replace", exists)
+
+    write(target, "new")
+
+    assert read(target) == "new"
+    assert _mode(target) == 0o600
+    assert [p.name for p in tmp_path.iterdir()] == ["loras.md"]

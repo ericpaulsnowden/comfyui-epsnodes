@@ -42,6 +42,7 @@ function makeNode() {
     // through onPropertyChanged, then calls onConfigure
     configure(info) {
       this.outputs = info.outputs
+      this.widgets[0].value = '{}' // the save's own widgets_values
       for (const k in info.properties) {
         this.properties[k] = info.properties[k]
         this.onPropertyChanged?.(k, info.properties[k])
@@ -90,6 +91,19 @@ for (const [key, stored] of [['reloaded', 3], ['oldSave', 6]]) {
   await wire(node, 2); await wire(node, 2, false)
   out.typedEight = snap(node)
 }
+{
+  // what the user set on an output outlives its wire
+  const node = makeNode(); d.attach(node)
+  for (const n of [3, 4, 5]) await wire(node, n)
+  node.outputs[4].label = 'Upscale'
+  const w = node.widgets.find((w) => w.name === 'toggles')
+  w.value = JSON.stringify({ ...JSON.parse(w.value), out_5: false })
+  await wire(node, 5, false); await wire(node, 4, false)
+  out.kept = { count: node.outputs.length, label: node.outputs[4]?.label, on: JSON.parse(w.value).out_5 }
+  await wire(node, 3, false)
+  setOutputs(node, 4); setOutputs(node, 3)
+  out.loweredByHand = node.outputs.length
+}
 console.log(JSON.stringify(out))
 """
 
@@ -130,6 +144,11 @@ def test_lowering_outputs_below_a_wire_is_refused_out_loud(result: dict) -> None
 def test_opening_a_wired_workflow_is_silent_and_still_shrinks(result: dict, save: str) -> None:
     assert result[save] == {"count": 6, "stored": 3, "toasts": []}
     assert result[save + "Unwired"] == {"count": 3, "stored": 3, "toasts": []}
+
+
+def test_a_renamed_switched_off_output_stays_when_unplugged(result: dict) -> None:
+    assert result["kept"] == {"count": 5, "label": "Upscale", "on": False}
+    assert result["loweredByHand"] == 3  # the user's own edit still removes it
 
 
 def test_a_typed_count_is_a_minimum(result: dict) -> None:

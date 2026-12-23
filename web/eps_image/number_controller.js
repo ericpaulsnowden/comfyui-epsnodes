@@ -1288,7 +1288,7 @@ function focusedSlotFloor(state) {
 export function keepUnplugMemory(previousMap, nextMap, node) {
   const merged = { ...nextMap }
   for (const [key, previous] of Object.entries(previousMap)) {
-    if (isRowEnabled(previous) || !merged[key]) continue
+    if (isRowEnabled(previous)) continue // (a key the state lacks is a row it has ON)
     const links = ownedRememberedLinks(previous, node)
     if (links.length > 0) merged[key] = { ...merged[key], ...memoryStamp(node), links }
   }

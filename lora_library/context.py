@@ -516,7 +516,11 @@ def _replace_over_existing(tmp_name: str, path: Path, data: bytes) -> None:
             # A mount where even a rename to a free name fails: the last
             # resort is a direct write into the now-free target. The
             # original is safe in the backup meanwhile.
+            mode = stat.S_IMODE(os.stat(tmp_name).st_mode)
+            os.close(os.open(path, os.O_WRONLY | os.O_CREAT, mode))
             Path(path).write_bytes(data)
+            with contextlib.suppress(OSError):
+                os.unlink(tmp_name)
     except OSError as exc:
         with contextlib.suppress(OSError):
             os.unlink(path)  # a partial direct write, if any
@@ -556,8 +560,12 @@ def _open_temp_beside(path: Path) -> tuple[int, str]:
     if mode is not None and not mode & 0o222:
         raise PermissionError(errno.EACCES, "the file is read-only", str(path))
     tmp_name = f"{path}.{os.urandom(4).hex()}.tmp"
+    # Created WITH the target's mode, so it is never more open than the target
+    # even where the chmod (which puts back bits the umask took) is refused.
     fd = os.open(
-        tmp_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o666
+        tmp_name,
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0),
+        0o666 if mode is None else mode,
     )
     if mode is not None:
         with contextlib.suppress(OSError):  # a mount without permissions

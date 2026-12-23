@@ -403,6 +403,10 @@ out.convertedWired = cR.inputs[0].link != null
   c.disconnectInput(0); n.__epsNcReload()
   apply(stateA)
   out.applyAfterHandUnplug = wired()
+  // a state saved before the row was ever touched has no entry for it at all
+  n.connect(0, c, 0); n.__epsNcReload(); toggle(false)
+  out.applyEmpty = [wired()]
+  for (const s of ['{}', stateA]) { apply(s); out.applyEmpty.push(wired()) }
 }
 
 console.log(JSON.stringify(out))
@@ -488,6 +492,10 @@ def test_converting_a_node_into_a_subgraph_with_its_target_keeps_the_memory(
 
 def test_applying_a_state_saved_with_the_row_on_puts_the_wire_back(result: dict) -> None:
     assert result["applyWired"] == [False, True, False, True]
+
+
+def test_a_state_without_the_row_has_it_on_and_puts_the_wire_back(result: dict) -> None:
+    assert result["applyEmpty"] == [False, True, True]
 
 
 def test_applying_an_on_state_never_replugs_a_wire_pulled_by_hand(result: dict) -> None:

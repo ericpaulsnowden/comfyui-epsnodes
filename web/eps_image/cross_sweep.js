@@ -1464,7 +1464,8 @@ function estimateInner(snapshot, nodeId, path) {
       if (sweepWired && sweepMultiply) lengths.v = vaeAxisLen
       if (!imageSrc) lengths.t = textSrc.count
       else if (pairMultiply) Object.assign(lengths, { i: imageSrc.count, t: textSrc.count })
-      else lengths.p = pairs
+      // (one pair left of several images: `p` still has to name one of them)
+      else lengths.p = pairs === 1 ? Math.max(imageSrc.count, textSrc.count) : pairs
       const wellFormed = /^(m\d+_)?(v\d+_)?(i\d+_)?[tp]\d+$/.test(soloRaw)
       const wanted = Object.fromEntries(
         [...soloRaw.matchAll(/([mvitp])(\d+)/g)].map(([, axis, n]) => [axis, Number(n)])
@@ -1474,7 +1475,8 @@ function estimateInner(snapshot, nodeId, path) {
         Object.entries(lengths).every(
           ([axis, length]) => length <= 1 || (wanted[axis] >= 1 && wanted[axis] <= length)
         )
-      if (result.total > 1 && !(wellFormed && named)) {
+      const namesAPair = lengths.p > 1 && 'p' in wanted
+      if ((result.total > 1 || namesAPair) && !(wellFormed && named)) {
         result.error = `solo_run "${soloRaw}" matches none of the ${result.total} runs — the queue will fail`
         return result
       }

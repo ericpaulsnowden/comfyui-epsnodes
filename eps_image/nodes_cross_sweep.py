@@ -969,6 +969,7 @@ class EPSCrossSweep:
         # image through either pair mode and through the solo filter.
         pair_rows: list[tuple[Any, Any, str, str, int | None]]
         solo = str(_unwrap_scalar(solo_run, "") or "").strip()
+        solo_pair = None  # paired mode's `p` number, when solo names one
         if text_only:
             pair_rows = [
                 (None, texts[p], names[p] if p < len(names) else "", f"t{p + 1}", None)
@@ -1083,7 +1084,11 @@ class EPSCrossSweep:
             elif multiply:
                 axis_lengths |= {"i": len(images), "t": len(texts)}
             else:
-                axis_lengths["p"] = len(pair_rows)
+                # one pair left out of several images (or texts): a `p` number
+                # beyond them all names nothing, it is not "the only one"
+                axis_lengths["p"] = (
+                    max(len(images), len(texts)) if len(pair_rows) == 1 else len(pair_rows)
+                )
             emission = [run for run in emission if run[5] == solo] or [
                 run for run in emission if _names_run(solo, run[5], axis_lengths)
             ]
@@ -1092,7 +1097,7 @@ class EPSCrossSweep:
             # AGAINST -- steps * pairs with solo ignored -- never the length
             # of `emission` above, which is 0 in this branch by definition.
             unsoloed_total = steps * len(pair_rows)
-            if unsoloed_total == 1:
+            if unsoloed_total == 1 and not (solo_pair and axis_lengths["p"] > 1):
                 # Owner report (2026-09-02): "drop in an image that was
                 # created using the eps nodes, and has a 'solo run' in the
                 # run multiplier... loads properly but the first run
