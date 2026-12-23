@@ -76,6 +76,7 @@ def fake_folder_paths(monkeypatch: pytest.MonkeyPatch):
     names = ["a.safetensors", "styles/b.safetensors"]
     fake_module = types.ModuleType("folder_paths")
     fake_module.get_filename_list = lambda folder: list(names) if folder == "checkpoints" else []
+    fake_module.get_full_path = lambda _folder, name: f"/models/{name}"
     monkeypatch.setitem(sys.modules, "folder_paths", fake_module)
     return names
 
@@ -368,14 +369,23 @@ class TestValidateInputs:
         assert isinstance(result, str)
         assert "not-a-real-checkpoint.safetensors" in result
 
-    def test_mixed_known_and_unknown_names_only_the_unknown(
+    def test_one_missing_file_does_not_refuse_the_run(self, fake_folder_paths: list[str]) -> None:
+        selection = json.dumps([fake_folder_paths[0], "bogus.safetensors"])
+        assert EPSCheckpointSwitcher.VALIDATE_INPUTS(selection=selection) is True
+
+    def test_every_file_missing_refuses_and_names_them_all(
         self, fake_folder_paths: list[str]
     ) -> None:
-        selection = json.dumps([fake_folder_paths[0], "bogus.safetensors"])
-        result = EPSCheckpointSwitcher.VALIDATE_INPUTS(selection=selection)
+        result = EPSCheckpointSwitcher.VALIDATE_INPUTS(selection=json.dumps(["x.st", "y.st"]))
         assert isinstance(result, str)
-        assert "bogus.safetensors" in result
-        assert fake_folder_paths[0] not in result
+        assert "x.st" in result and "y.st" in result
+
+    def test_a_listed_file_whose_link_is_dead_counts_as_missing(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _install_fake_folder_paths(monkeypatch, ["dead.st"], dead={"dead.st"})
+        result = EPSCheckpointSwitcher.VALIDATE_INPUTS(selection=json.dumps(["dead.st"]))
+        assert isinstance(result, str) and "dead.st" in result
 
     def test_missing_folder_paths_module_degrades_to_true(
         self, monkeypatch: pytest.MonkeyPatch
@@ -405,14 +415,56 @@ class TestValidateInputs:
         assert result is True
 
 
+class TestIsChanged:
+    SELECTION = json.dumps(["a.st", "b.st"])
+
+    def test_a_file_put_back_on_disk_reruns_the_node(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        _install_fake_folder_paths(monkeypatch, ["a.st"])
+        gone = EPSCheckpointSwitcher.IS_CHANGED(selection=self.SELECTION)
+        assert gone == EPSCheckpointSwitcher.IS_CHANGED(selection=self.SELECTION)
+        _install_fake_folder_paths(monkeypatch, ["a.st", "b.st"])
+        assert EPSCheckpointSwitcher.IS_CHANGED(selection=self.SELECTION) != gone
+
+    def test_a_result_shortened_while_loading_is_not_reused(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _install_fake_folder_paths(monkeypatch, ["a.st", "b.st"])
+        before = EPSCheckpointSwitcher.IS_CHANGED(selection=self.SELECTION)
+        _stub_loader(monkeypatch, {"a.st": ("M", "C", "V")})  # b vanishes under the loader
+        assert EPSCheckpointSwitcher().execute(selection=self.SELECTION)[3] == ["a"]
+        after = EPSCheckpointSwitcher.IS_CHANGED(selection=self.SELECTION)
+        assert after != before
+        assert after == EPSCheckpointSwitcher.IS_CHANGED(selection=self.SELECTION)
+
+    def test_every_run_names_the_missing_files_to_the_browser_that_queued_it(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        sent: list[tuple] = []
+        server = types.ModuleType("server")
+        server.PromptServer = types.SimpleNamespace(
+            instance=types.SimpleNamespace(client_id="tab-1", send_sync=lambda *a: sent.append(a))
+        )
+        monkeypatch.setitem(sys.modules, "server", server)
+        _install_fake_folder_paths(monkeypatch, ["a.st"])
+        EPSCheckpointSwitcher.IS_CHANGED(selection=json.dumps(["a.st"]))
+        assert sent == []
+        for _ in range(2):
+            EPSCheckpointSwitcher.IS_CHANGED(selection=self.SELECTION)
+        event = ("eps-checkpoint-switcher-missing", {"missing": ["b.st"]}, "tab-1")
+        assert sent == [event, event]
+
+
 # ------------------------------- separator-insensitive names (FORMAT.md §7.6)
 
 
-def _install_fake_folder_paths(monkeypatch: pytest.MonkeyPatch, names: list[str]) -> None:
+def _install_fake_folder_paths(
+    monkeypatch: pytest.MonkeyPatch, names: list[str], dead: frozenset[str] | set[str] = frozenset()
+) -> None:
     """A fake `folder_paths` listing exactly *names* for "checkpoints" --
     the `fake_folder_paths` fixture's shape with a caller-chosen list."""
     fake_module = types.ModuleType("folder_paths")
     fake_module.get_filename_list = lambda folder: list(names) if folder == "checkpoints" else []
+    fake_module.get_full_path = lambda _folder, name: None if name in dead else f"/models/{name}"
     monkeypatch.setitem(sys.modules, "folder_paths", fake_module)
 
 
@@ -559,11 +611,10 @@ class TestSeparatorInsensitiveResolution:
     ) -> None:
         _install_fake_folder_paths(monkeypatch, ["a/b\\c.st", "a\\b/c.st", "ok.st"])
         result = EPSCheckpointSwitcher.VALIDATE_INPUTS(
-            selection=json.dumps(["a\\b\\c.st", "ok.st", "nope.st"])
+            selection=json.dumps(["a\\b\\c.st", "nope.st"])
         )
         assert isinstance(result, str)
         assert "a\\b\\c.st" in result and "nope.st" in result
-        assert "ok.st" not in result
 
     def test_validate_inputs_case_is_not_folded(self, fake_folder_paths: list[str]) -> None:
         selection = json.dumps(["Styles/b.safetensors"])

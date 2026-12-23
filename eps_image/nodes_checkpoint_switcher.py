@@ -81,17 +81,17 @@ separator). The panel's JS heals the stored spelling on load when the
 what makes an un-healed value (setting off, raw API caller) still load the
 right file.
 
-**Queue-time validation is a courtesy, not the enforcement layer.**
-``VALIDATE_INPUTS`` below re-checks every selected name against
-``folder_paths.get_filename_list("checkpoints")`` and fails the QUEUE with
-a clear message naming whichever names are unknown -- catching a typo'd or
-hand-edited ``selection`` before anything runs, rather than N-1 checkpoints
-loading successfully and only then discovering the last one is a 404. It is
-deliberately not the ONLY line of defense: ``execute``'s own missing-file
-skip (above) is what actually protects a live queue against a file that
-existed at validate time and is gone by execute time (a `git pull` on a
-shared model folder mid-session, a NAS hiccup) -- the two checks are
-independent and agree only by construction, not by sharing state.
+**A run is refused only when NO ticked checkpoint is left (owner decision,
+2026-12-22).** ``VALIDATE_INPUTS`` checks the selection against
+``folder_paths.get_filename_list("checkpoints")`` and fails the QUEUE, naming
+the files, when every ticked name is unknown. When at least one is known the
+queue runs: ``execute`` skips the unknown ones and logs them, and
+``IS_CHANGED`` sends ``eps-checkpoint-switcher-missing`` to the browser that
+queued the run, which shows a warning toast on every such run. (It
+used to refuse on the first unknown name, so one deleted file stopped an
+overnight sweep that this module promised would go on.) ``IS_CHANGED`` is the
+set of names that resolve right now, so a file put back on disk joins the next
+run instead of being left out by the cached, shorter result.
 
 No comfy/torch/folder_paths import anywhere at MODULE scope (the pack-wide
 promise -- see ``nodes_switcher.py``'s own module docstring for the same
@@ -257,6 +257,19 @@ def _live_checkpoint_list() -> list[str] | None:
         return None
 
 
+def _is_on_disk(local: str) -> bool:
+    """False for a listed file that isn't really there: core lists a link
+    whose target is gone (a model kept on an unmounted share)."""
+    import folder_paths  # present: the list *local* came from needed it
+
+    return folder_paths.get_full_path("checkpoints", local) is not None
+
+
+#: Files that were there when a run was fingerprinted and gone when it loaded
+#: them. Part of IS_CHANGED, so that run's shortened result is never reused.
+_vanished_mid_run = 0
+
+
 def _resolve_selection(
     names: list[str], listed: list[str] | None = None
 ) -> list[tuple[str, str | None]]:
@@ -277,6 +290,8 @@ def _resolve_selection(
     resolved: list[tuple[str, str | None]] = []
     for name in names:
         local = _resolve_listed_name(name, listed_set, index)
+        if local is not None and not _is_on_disk(local):
+            local = None
         if local is not None and local != name:
             # %s, not %r: a repr doubles every backslash, which reads as a
             # DIFFERENT (wrong) path in the log.
@@ -385,10 +400,9 @@ class EPSCheckpointSwitcher:
     per checkpoint via core's own list-execution fan-out (module docstring).
 
     ``execute`` re-parses ``selection`` and re-loads every named checkpoint
-    fresh on each call -- there is no other state that could go stale, so
-    unlike the Prompt Notebook this node needs no ``IS_CHANGED`` override:
-    ``selection`` is an ordinary tracked input already covered by ComfyUI's
-    own input-hash caching, and ComfyUI's/model-management's own weight
+    fresh on each call. ``selection`` is an ordinary tracked input covered by
+    ComfyUI's own input-hash caching; ``IS_CHANGED`` adds which of those files
+    exist right now. ComfyUI's/model-management's own weight
     caching (not this node) is what makes re-loading the SAME checkpoint
     across queues cheap.
 
@@ -420,9 +434,9 @@ class EPSCheckpointSwitcher:
         "aligned: element i of every output came from the same checkpoint. "
         "A ticked file that is missing on disk is skipped and SHORTENS the "
         "lists (later checkpoints shift up one index; nothing holds its "
-        "slot). Ticking nothing, or ticking only checkpoints that have since "
-        "been removed from disk, is a valid state: the queue still succeeds "
-        "and the downstream branch simply doesn't run. Ticks saved on another "
+        "slot), and a message names it. If none of the ticked files is left, "
+        "the run is refused. Ticking nothing is a valid state: the queue still "
+        "succeeds and the downstream branch simply doesn't run. Ticks saved on another "
         "operating system (Windows \\ vs Linux/macOS / in subfolder names) "
         "still load the right file here."
     )
@@ -483,35 +497,11 @@ class EPSCheckpointSwitcher:
 
     @classmethod
     def VALIDATE_INPUTS(cls, selection: str = DEFAULT_SELECTION) -> bool | str:
-        """Queue-time courtesy check (module docstring "Queue-time
-        validation is a courtesy, not the enforcement layer").
-
-        Returns ``True`` for anything that doesn't parse to a non-empty
-        list of names -- malformed JSON, a non-array, an all-junk array --
-        the same graceful degradation ``execute`` itself applies via
-        :func:`_parse_selection` (reused here, not reimplemented, so the two
-        can never disagree about what counts as a selected name). Only once
-        *selection* parses to at least one name does this check the names
-        against ``folder_paths.get_filename_list("checkpoints")`` and
-        return a STRING naming whichever ones are unknown -- ComfyUI turns
-        a non-``True`` return into a queue-time validation error (see
-        core's ``execution.py`` ``validate_inputs``: "if r is not True ...
-        details += f' - {str(r)}'"), which is a clearer failure than
-        letting N-1 checkpoints load and only then discovering the last one
-        404s inside ``execute``.
-
-        The ``folder_paths`` import is lazy AND guarded (module docstring's
-        bare-importable promise, and this pack's tests routinely import
-        this module with no ComfyUI on the path at all): any failure to
-        import it, OR any failure from ``get_filename_list`` itself (a
-        broken/unreadable model directory), returns ``True`` rather than
-        raising -- this queue-time check simply can't run in that
-        environment, and it is a courtesy layer, not the only thing
-        standing between a bad name and a crash (``execute``'s own
-        missing-file skip is that layer, and it works with no ComfyUI
-        install assumptions of its own beyond what ``execute`` already
-        requires to run at all).
-        """
+        """Refuses the queue only when EVERY ticked name is unknown (module
+        docstring). ``True`` for a selection with no names in it, and whenever
+        the checkpoint list can't be read: ``execute``'s own per-file skip
+        still stands behind this check. A string return is ComfyUI's
+        validation error, shown on the node."""
         names = _parse_selection(selection)
         if not names:
             return True
@@ -521,12 +511,32 @@ class EPSCheckpointSwitcher:
         # Same separator-insensitive rule as execute (module docstring): a
         # Windows-saved spelling of a file this machine lists is KNOWN.
         unknown = [name for name, local in _resolve_selection(names, listed) if local is None]
-        if unknown:
+        if len(unknown) == len(names):
             return (
-                "EPS Checkpoint Switcher: unknown checkpoint file(s), not in "
-                "folder_paths' current checkpoints list: " + ", ".join(unknown)
+                "EPS Checkpoint Switcher: none of the ticked checkpoints is on "
+                "this machine: " + ", ".join(unknown)
             )
         return True
+
+    @classmethod
+    def IS_CHANGED(cls, selection: str = DEFAULT_SELECTION) -> str:
+        """The files the ticked names resolve to right now (module docstring).
+
+        Also where the missing ones are announced: core calls this once per
+        queued run, while ``execute`` is skipped when its result is cached."""
+        resolved = _resolve_selection(_parse_selection(selection))
+        missing = [name for name, local in resolved if local is None]
+        if missing:
+            try:
+                from server import PromptServer  # ComfyUI-only; absent in tests
+
+                server = PromptServer.instance
+                server.send_sync(
+                    "eps-checkpoint-switcher-missing", {"missing": missing}, server.client_id
+                )
+            except Exception:
+                logger.debug("could not announce the missing checkpoints", exc_info=True)
+        return json.dumps([_vanished_mid_run, *(local for _, local in resolved)])
 
     def execute(self, selection: str = DEFAULT_SELECTION) -> tuple[list, list, list, list]:
         names = _parse_selection(selection)
@@ -550,6 +560,9 @@ class EPSCheckpointSwitcher:
                 # workflow was saved/validated) is skipped, not fatal -- the
                 # other selected checkpoints still run.
                 missing.append(name)
+                if local is not None:
+                    global _vanished_mid_run
+                    _vanished_mid_run += 1
                 continue
             models.append(model)
             clips.append(clip)
