@@ -694,6 +694,16 @@ out.basenames = [
     const second = grid.adoptPreservedOutputs(node)
     const untouchedIndex = node.imageIndex
 
+    // Core puts a COPY of its output snapshot back when an undo's load ends,
+    // after the first draw: same frames, new array -> ours goes back in.
+    app.nodeOutputs['110'] = { images: [R3('a.png'), R3('b.png'), R3('c.png')] }
+    grid.adoptPreservedOutputs(node)
+    out.restoredCopy = { rerender: coreWouldRerender(node), index: node.imageIndex }
+    // Different frames are a real change: left for core to show.
+    app.nodeOutputs['110'] = { images: [R3('a.png'), R3('new.png'), R3('c.png')] }
+    grid.adoptPreservedOutputs(node)
+    out.changedFrames = { rerender: coreWouldRerender(node) }
+
     // Nothing preserved (a fresh page load) -> nothing to adopt, and no
     // settle either -- the clearing guard keeps holding for `/list`.
     const { node: bare, focusWidget: bareWidget } = makeGridNode(111, { focusValue: 'a.png' })
@@ -2034,6 +2044,11 @@ def test_write_focus_widget_guard_reads_only_this_files_settle() -> None:
     assert "Array.isArray(node.images)" not in body
     # The undo step is captured AFTER the value and its callback land.
     assert body.index("widget.callback(value") < body.index("captureUndoStep()")
+
+
+def test_cores_late_copy_of_the_same_frames_keeps_the_enlarged_one(grid_api: dict) -> None:
+    assert grid_api["restoredCopy"] == {"rerender": False, "index": 2}
+    assert grid_api["changedFrames"] == {"rerender": True}
 
 
 def test_adopt_runs_first_in_the_outermost_draw_wrap() -> None:
