@@ -420,7 +420,7 @@ def test_attach_publishes_the_reload_seam_and_installs_the_subscription(source: 
     assert "subscribeWidgetsChangedExternally((entries) => {" in install
     assert "entry?.node?.__epsCkptReload?.()" in install
     assert (
-        "import { loggerFor, subscribeWidgetsChangedExternally } from '../lora_library/api.js'" in source
+        "import { loggerFor, showToast, subscribeWidgetsChangedExternally } from '../lora_library/api.js'" in source
     )
 
 
