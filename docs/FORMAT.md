@@ -2137,9 +2137,9 @@ is the functional core WITHOUT the grid.
   pair the ask above put in order stays together). The size comes from the
   SAME live `readIncomingImageSize` the source line uses — button and line
   can never disagree — written through the SAME `writeSize` every drag
-  goes through. EXACT pixels, deliberately unsnapped: "copy" means copy,
-  and a set `multiple_of` then rounds at run time exactly as it would for
-  a hand-typed size. Never silent (§6.3): nothing wired vs wired-but-not-
+  goes through. With `multiple_of` set the fields snap to it at once, like a
+  typed size (717 × 1600 at 64 shows 704 × 1600), so the boxes always show
+  the size that runs; with it off the pixels are exact. Never silent (§6.3): nothing wired vs wired-but-not-
   yet-decoded are DIFFERENT toasts, because they need different fixes.
   **This is the ONE sanctioned exception to §8's tail-only rule for
   frontend widgets, and only because the hole it opens is closed again.**
@@ -4000,13 +4000,13 @@ hand-bypassing groups. Roadmap: `research/roadmap-eps-distributor.md`.
     safe for saved workflows** (every existing `origin_slot` still points at
     the same output); **LOWERING it would silently repoint live links, so it
     must never happen** — the same freeze §8 applies to class ids.
-  - **Grows only, never shrinks.** §6.4 CONVERGES (it also removes surplus
-    trailing empties); here a socket the user has already seen stays put,
-    because unlike an input an output can carry a user-typed rename that
-    removal would discard, and because `Outputs` is a hand-editable property
-    whose value would otherwise be fought over. Shrinking stays available, just
-    explicitly: lower `Outputs` by hand, subject to the refuse-if-wired rule
-    below. `MAX_OUTPUTS` is declared in BOTH `nodes_distributor.py` (the real
+  - **Converges back to `Outputs`** (since v0.89.0). The visible count is
+    derived on every pass as `max(Outputs, highest wired + 1)`, so unplugging
+    takes the grown sockets away again. `Outputs` is only ever written by the
+    user: growth never stores a count, and the refuse-if-wired clamp below
+    writes the property only when the user edits it by hand (v0.110.31; it
+    used to fire on ordinary wiring too, storing 4 as soon as `out_4` was
+    wired). `MAX_OUTPUTS` is declared in BOTH `nodes_distributor.py` (the real
     sockets) and `distributor.js` (how far growth may reveal); a test imports
     the backend constant and asserts the frontend matches, because too low caps
     growth below sockets that exist and too high serializes an `origin_slot`
@@ -5110,8 +5110,10 @@ owner as multiple choice the same day:
 - **ComfyUI does not validate a wired dropdown value** (verified on core
   v0.36.0: `validate_inputs` checks list membership only for literal widget
   values, and `"*"` passes `validate_node_input` against anything). A wrong
-  value fails inside the consuming node at run time with that node's own
-  error. `rowProblem` is therefore the only early warning: the value box gets
+  value either fails inside the consuming node at run time with that node's
+  own error (a checkpoint name) or silently runs as another option (KSampler
+  with an unknown `sampler_name`/`scheduler`, rig-verified 2026-12-22).
+  `rowProblem` is therefore the only early warning: the value box gets
   `epsnc-row-value-bad`, a tooltip naming the input and some options, and one
   toast per distinct problem on blur. The same marker reports text sitting on
   a number row (reachable by a Universal State Apply or a hand edit), which
