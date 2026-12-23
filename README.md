@@ -1255,11 +1255,12 @@ wire into save paths so results land in folders named by model.
   as a group), there's nothing to wire up per checkpoint, and the label
   gives every run a name.
 - **The list is searchable and grouped by folder;** a ticked file that has
-  since been deleted shows with a ⚠ so you can untick it — it's skipped at
-  run time (with a log line) rather than failing the whole queue.
+  since been deleted shows with a ⚠ so you can untick it. A run skips it,
+  shows a message naming it, and carries on with the others; put the file back
+  and the next run includes it. The run-count line still counts every tick.
 - **Ticking nothing is valid:** the queue succeeds and downstream simply
-  doesn't run. A typo'd file name (hand-edited workflow/API) fails the
-  queue up front with a message naming it.
+  doesn't run. If files are ticked but none of them is on this machine, the
+  run is refused with a message naming them.
 - **Go easy on the count.** Every ticked checkpoint really loads: three or
   four is a sweep; ten is a disk-churning afternoon. ComfyUI unloads between
   runs, but start small.

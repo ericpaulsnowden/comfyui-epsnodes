@@ -88,7 +88,7 @@
 
 import { api } from '../../../scripts/api.js'
 import { healComboValue, isHealEnabled } from '../lora_library/path_heal.js'
-import { loggerFor, subscribeWidgetsChangedExternally } from '../lora_library/api.js'
+import { loggerFor, showToast, subscribeWidgetsChangedExternally } from '../lora_library/api.js'
 import { LINK_COLOR_OWNER_KEY, ensureOwnedLinkColourHook } from './owned_link_colour.js'
 import { chainHook, el, findWidget, installMinWidth, linkById, nodeClassOf } from '../lora_library/panel_helpers.js'
 
@@ -96,6 +96,7 @@ import { chainHook, el, findWidget, installMinWidth, linkById, nodeClassOf } fro
 export const CLASS_ID = 'EPSCheckpointSwitcher'
 export const SELECTION_WIDGET_NAME = 'selection'
 export const ROUTE = '/eps_ckpt/checkpoints'
+export const MISSING_EVENT = 'eps-checkpoint-switcher-missing'
 
 const PREFIX = '[eps_ckpt]'
 const { warn } = loggerFor(PREFIX)
@@ -805,10 +806,20 @@ function wireConfigureReload(state) {
 
 // --- Public entry points (called from web/eps_image.js) ---
 
-/** Frontend-only one-time setup; kept as an export because eps_image.js
- * calls it unconditionally, matching switcher.js/distributor.js's identical
- * no-op init(). Everything else here is per-instance, done in attach(). */
-export function init() {}
+/** The run left out ticked files that are gone from disk
+ * (nodes_checkpoint_switcher.py): say which, or the shorter sweep looks like
+ * a bug. */
+export function init() {
+  api.addEventListener(MISSING_EVENT, (event) => {
+    const names = event.detail.missing
+    showToast(
+      'warn',
+      'EPS Checkpoint Switcher',
+      `Skipped ${names.length} checkpoint${names.length === 1 ? '' : 's'} not found on this machine: ${names.join(', ')}`,
+      { life: 8000 } // shown as the run starts, before minutes of loading
+    )
+  })
+}
 
 /** Per-node-instance attach; no-op unless *node* is an EPSCheckpointSwitcher.
  * Never throws -- every failure is logged via console.warn and leaves the
