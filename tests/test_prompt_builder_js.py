@@ -805,7 +805,7 @@ def test_restore_race_is_guarded_like_notebooks_own_fix(source: str) -> None:
     already ran it."""
     configure = _body(source, "wireConfigureReload(state)")
     assert "state.configureReloaded = true" in configure
-    assert "state.blocks = parseBlocks(state.blocksWidget.value)" in configure
+    assert "adoptBlocksWidget(state)" in configure
     assert "reloadEntries(state)" in configure
     entry = source.split("export function attachPromptBuilderPanel(node) {", 1)[1]
     entry = entry.split("\n}\n", 1)[0]
@@ -824,7 +824,7 @@ def test_external_write_resync_never_forces_a_network_call_for_blocks_only(sourc
     purely from `state.entries` already cached -- no network. Only a
     changed `file` falls through to the real reload."""
     resync = _body(source, "resyncAfterExternalWrite(state)")
-    assert "state.blocks = parseBlocks(state.blocksWidget.value)" in resync
+    assert "adoptBlocksWidget(state)" in resync
     assert "const fileChanged = (state.fileWidget.value ?? '') !== state.file" in resync
     assert "if (fileChanged) {" in resync
     assert "reloadEntries(state)" in resync

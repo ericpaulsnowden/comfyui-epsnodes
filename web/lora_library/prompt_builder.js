@@ -688,6 +688,15 @@ export function attachPromptBuilderPanel(node) {
     hideWidgetBothWays(fileWidget, node)
     hideWidgetBothWays(blocksWidget, node)
     hideWidgetBothWays(draftsWidget, node)
+    // ComfyUI asks each widget for its value while building the prompt; mirror
+    // the Notebook's drafts at that moment, so an edit typed since the last
+    // poll tick runs too.
+    if (draftsWidget) {
+      draftsWidget.serializeValue = () => {
+        syncMirroredDrafts(state, discoverNotebookCandidates())
+        return draftsWidget.value
+      }
+    }
     wireNodeCleanup(state)
     wireConfigureReload(state)
     // Universal State Controller Apply fix (see resyncAfterExternalWrite's
@@ -893,7 +902,7 @@ function wireConfigureReload(state) {
     'onConfigure',
     function () {
       state.configureReloaded = true
-      state.blocks = parseBlocks(state.blocksWidget.value)
+      adoptBlocksWidget(state)
       renderRightPane(state)
       rescanNotebooks(state, { force: true })
       afterTickIfInGraph(state.node, () =>
@@ -904,6 +913,14 @@ function wireConfigureReload(state) {
     },
     { warn: api.warn, label: 'prompt builder configure reload', onOriginalThrow: 'log' }
   )
+}
+
+/** Reads the restored/applied `blocks` value, and writes the deduped list back
+ * when a repeat was dropped: the run reads the WIDGET, so leaving `[P1,P1]`
+ * there would output twice what the panel shows once. */
+function adoptBlocksWidget(state) {
+  state.blocks = parseBlocks(state.blocksWidget.value)
+  if (state.blocks.length > 0) state.blocksWidget.value = serializeBlocks(state.blocks)
 }
 
 /**
@@ -933,7 +950,7 @@ function wireConfigureReload(state) {
  * idempotency handling of its own.
  */
 function resyncAfterExternalWrite(state) {
-  state.blocks = parseBlocks(state.blocksWidget.value)
+  adoptBlocksWidget(state)
   const fileChanged = (state.fileWidget.value ?? '') !== state.file
   if (fileChanged) {
     reloadEntries(state).catch((error) =>
