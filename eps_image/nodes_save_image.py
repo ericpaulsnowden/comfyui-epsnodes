@@ -456,9 +456,14 @@ def _bake_widget(
     """Set *widget* = *value* on node *node_id* in BOTH chunks (in place --
     callers pass their deep copies): the workflow node's
     ``widgets_values[widget_index(node_class, widget)]`` (a short array is
-    padded with the class's widget defaults first) and the prompt entry's
-    ``inputs[widget]``. Either chunk landing counts; a node missing from
-    both, or of another class, is left alone. Returns whether it landed."""
+    padded with the class's widget defaults first), its
+    ``widgets_values_named[widget]`` when the node has that object, and the
+    prompt entry's ``inputs[widget]``. Newer frontends save both workflow
+    fields and restore from the named one alone, with no fallback to the array
+    for a name it lacks, so the name is added if missing; the object itself
+    never is (older frontends do not write it). Either chunk landing counts; a
+    node missing from both, or of another class, is left alone. Returns whether
+    it landed."""
     landed = False
     node = find_node_in_workflow(workflow, node_id)
     if node is not None and node.get("type") == class_type:
@@ -472,6 +477,11 @@ def _bake_widget(
         if undo is not None:
             undo.append((node, "widgets_values", node.get("widgets_values", _UNSET)))
         node["widgets_values"] = values
+        named = node.get("widgets_values_named")
+        if isinstance(named, dict):
+            if undo is not None:
+                undo.append((named, widget, named.get(widget, _UNSET)))
+            named[widget] = value
         landed = True
     if isinstance(prompt, dict):
         entry = prompt.get(str(node_id))
