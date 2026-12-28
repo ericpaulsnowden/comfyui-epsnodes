@@ -71,7 +71,8 @@ the same non-`.name` mechanism EPSDistributor's own renamable outputs use
 backend's positional contract underneath never moves. The name never
 changes what its own row sends: it is for the on-node display, for
 `{Row Name}` in text rows (above) and for matching a row across machines
-when the Universal State Controller applies a saved state to a differently-ordered graph (module docstring's
+when the Universal State Controller applies a saved state to a
+differently-ordered graph (module docstring's
 `name`-never-feeds-its-own-value rule -- see FORMAT.md §6.16's M3
 cross-machine matching writeup for the general mechanism this feeds).
 
