@@ -4826,6 +4826,18 @@ onto comfyui and recreate just that image"). Shipped v0.70.0.
   and `inputs[<widget>]` in the prompt chunk, alongside the solo bake; the
   `eps_run` chunk adds `"pinned": ["5", "7:2"]`. Deep copies as before.
   Pins: `tests/test_m3_pinning.py`.
+- **Bake BOTH widget-value fields.** Newer frontends save `widgets_values`
+  and also `widgets_values_named`, an object keyed by widget name (1.40.10
+  writes only the array; 1.52.7 writes both and restores the array; 1.62.4
+  writes both and, with `Comfy.Workflow.NamedValuesRestore` on, its default,
+  restores from the named one alone: a name it lacks does not fall back to
+  the array).
+  So any code that edits a SAVED node's `widgets_values` writes the same value
+  to `widgets_values_named[<widget name>]` when the node has that object, and
+  never adds the object when it is absent (older frontends). `_bake_widget`
+  does this for the solo and the pins, at the root and in subgraph
+  definitions, with its own undo entry. Pins: `tests/test_save_image.py`
+  (`TestNamedWidgetValues`).
 - **`image_output` (v0.102.0; BOOLEAN, optional, default `true`; owner ask
   2026-10-29: "a toggle to disable the image output ... it shouldn't cause
   everything after that to fail and break the workflow, just not to
