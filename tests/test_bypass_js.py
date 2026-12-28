@@ -1157,6 +1157,7 @@ def probe(tmp_path_factory: pytest.TempPathFactory) -> dict:
         NUMBER_CONTROLLER_JS,
         DISTRIBUTOR_JS,
         BYPASS_JS.parent / "owned_link_colour.js",
+        BYPASS_JS.parent / "value_runs.js",
     ):
         shutil.copyfile(source, module_dir / source.name)
 

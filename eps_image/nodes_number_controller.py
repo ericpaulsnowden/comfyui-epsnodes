@@ -19,6 +19,18 @@ against the dropdown's list (only literal widget values are validated), so a
 text row's value reaches the consuming node unchecked; the panel marks a
 value that is not in the list.
 
+**Several values in one row, and `{Row Name}` (owner ask 2026-12-28).** A
+number or dropdown row may hold a comma list (`2.0, 4.0`). The FRONTEND turns
+that into one queued job per combination (`web/eps_image/value_runs.js`), so
+this module normally sees single values only. A list that arrives here anyway
+was queued by something other than the ComfyUI page (an API script): a number
+row then uses its FIRST value and warns; a dropdown row cannot be told from
+plain text here and is sent whole. In a text row, `{Row Name}` (any case) is
+replaced by that row's value exactly as its own output sends it, so a filename
+can say which run it came from; `off` for an unticked row, whose value is not
+in use. Anything in braces that is not a row's name is left alone, so
+`{a|b}` prompt syntax and `%date%` patterns pass through.
+
 The owner's own framing: "It could have any number of outputs. Each output
 would have a field attached to it where a user could type in a number. This
 would allow all numerical values for a workflow to be saved in one place,
@@ -56,11 +68,11 @@ labels. The user's typed name (`values[num_N].name`) is display text the
 FRONTEND draws as this instance's socket label (litegraph `output.label`,
 the same non-`.name` mechanism EPSDistributor's own renamable outputs use
 -- see nodes_distributor.py's "Outputs are renamable" section); the
-backend's positional contract underneath never moves. The name also never
-feeds `get_numbers`: it exists purely for the on-node display and for
-matching a row across machines when the Universal State Controller applies
-a saved state to a differently-ordered graph (module docstring's
-`name`-is-for-display-and-matching-only rule -- see FORMAT.md §6.16's M3
+backend's positional contract underneath never moves. The name never
+changes what its own row sends: it is for the on-node display, for
+`{Row Name}` in text rows (above) and for matching a row across machines
+when the Universal State Controller applies a saved state to a differently-ordered graph (module docstring's
+`name`-never-feeds-its-own-value rule -- see FORMAT.md §6.16's M3
 cross-machine matching writeup for the general mechanism this feeds).
 
 **No gating, so none of EPSDistributor's execution-graph machinery
@@ -147,6 +159,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import re
 from typing import Any, ClassVar
 
 logger = logging.getLogger("eps_image")
@@ -222,6 +235,48 @@ def _number_from_text(text: str) -> int | float | None:
         return None
 
 
+def _first_of_number_list(text: str) -> int | float | None:
+    """The first number of a comma list (`"2.0, 4.0"` -> `2.0`), or None when
+    *text* is not a list made only of finite numbers."""
+    if "," not in text:
+        return None
+    numbers = [_number_from_text(piece) for piece in text.split(",") if piece.strip()]
+    if not numbers or any(n is None or not math.isfinite(n) for n in numbers):
+        return None
+    return numbers[0]
+
+
+#: `{Row Name}` in a text row. Mirrored by `PLACEHOLDER_RE` in value_runs.js,
+#: which has to know which text rows change from run to run.
+_PLACEHOLDER_RE = re.compile(r"\{([^{}]+)\}")
+
+
+def _fill_placeholders(values: list[Any], parsed: dict[str, Any]) -> list[Any]:
+    """*values* with each `{Row Name}` inside a text value replaced (module
+    docstring). One pass over the values as sent: text that was filled in is
+    never searched again, so rows naming each other cannot loop. When two rows
+    share a name, the first one answers."""
+    if not any(isinstance(value, str) and "{" in value for value in values):
+        return values
+    by_name: dict[str, str] = {}
+    for slot_key, value in zip(_SLOT_KEYS, values, strict=True):
+        entry = parsed.get(slot_key)
+        if not isinstance(entry, dict):
+            continue
+        name = entry.get("name")
+        name = name.strip() if isinstance(name, str) else ""
+        shown = "off" if entry.get("enabled") is False else str(value)
+        by_name.setdefault((name or slot_key).lower(), shown)
+    return [
+        _PLACEHOLDER_RE.sub(
+            lambda match: by_name.get(match[1].strip().lower(), match[0]), value
+        )
+        if isinstance(value, str)
+        else value
+        for value in values
+    ]
+
+
 def _text_from_number(value: float) -> str:
     """A finite float as the text the panel would show for it: `30.0` is `"30"`."""
     if value.is_integer() and abs(value) < 1e21:
@@ -264,6 +319,14 @@ def _coerce_slot(slot_key: str, entry: Any) -> int | float | str:
         if slot_type not in ("INT", "FLOAT"):
             return raw_value  # an untyped row holding text
         parsed = _number_from_text(raw_value)
+        if parsed is None and (first := _first_of_number_list(raw_value)) is not None:
+            logger.warning(
+                "EPS Value Controller: %s holds several values (%r), which only the ComfyUI "
+                "page can queue as separate runs; using the first",
+                slot_key,
+                raw_value,
+            )
+            parsed = first
         if parsed is None:
             logger.warning(
                 "EPS Value Controller: %s feeds a number input but holds text (%r); reads as 0",
@@ -378,7 +441,11 @@ class EPSNumberController:
         "name and a plain box. Wire a row into a socket and it quietly "
         "becomes the right kind of value for that socket -- a whole number, "
         "a decimal or text -- you never have to choose. Wired into a "
-        "dropdown, type one of its options exactly. A new row appears as "
+        "dropdown, type one of its options exactly. Put several values in "
+        "a number or dropdown row, separated by commas (2.0, 4.0), and the "
+        "workflow is queued once with each; several such rows run every "
+        "combination. In a text row, {Row Name} becomes that row's value, "
+        "handy for naming files. A new row appears as "
         f"you use the last one, up to {MAX_OUTPUTS}. Because every value "
         "lives on this one node, the EPS Universal State Controller can "
         "save and recall the whole set together, even across different "
@@ -454,4 +521,4 @@ class EPSNumberController:
                 results.append(0)
                 continue
             results.append(_coerce_slot(slot_key, entry))
-        return tuple(results)
+        return tuple(_fill_placeholders(results, parsed))

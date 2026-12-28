@@ -5111,7 +5111,7 @@ owner as multiple choice the same day:
   needs "return a `str`". An older EPSNodes build reading a `"STRING"` row
   treats the tag as unknown and the string value as broken data: that row
   reads `0` with a warning.
-- **Backend.** `"STRING"` + string → the string verbatim. `"STRING"` + number
+- **Backend.** `"STRING"` + string → the string verbatim, except `{Row Name}` (below). `"STRING"` + number
   → its text, best effort (the frontend never writes this). `"INT"`/`"FLOAT"`
   + string → the number it spells, else `0` and a warning. Untyped + string →
   the string. A broken `"STRING"` row degrades to `""`, not `0`.
@@ -5152,6 +5152,39 @@ owner as multiple choice the same day:
   toast per distinct problem on blur. The same marker reports text sitting on
   a number row (reachable by a Universal State Apply or a hand edit), which
   the backend sends as `0`.
+- **Several values in one row (owner ask 2026-12-28).** A wired number row
+  whose string `value` is a comma list of finite numbers, or a wired dropdown
+  row whose string has a comma, is a LIST row; plain text rows never are. The
+  owner chose, as multiple choice: separate queue jobs over an
+  `OUTPUT_IS_LIST` fan-out, numbers and dropdowns only, and `{Row Name}` for
+  naming files. A list-valued row stores the typed string under its usual tag
+  (`"type": "FLOAT", "value": "2.0, 4.0"`); an option that contains a comma is
+  recognised from the dropdown's list and kept whole.
+  - `web/eps_image/value_runs.js` wraps `api.queuePrompt` (from
+    `number_controller.js`'s `init()`, after EPS Image Grid's wrapper, so the
+    grid tracks every job) and submits one prompt per combination, lowest
+    `num_N` changing fastest. A row counts only if a node in the prompt reads it
+    (for a partial run: a node the run's targets need). Instances of one
+    subgraph share one saved node and so vary together. A prompt with no list
+    row is passed on as the same object.
+  - **Cache rule.** Core's cache key covers every widget of every ancestor, so
+    a shared node whose `values` changed per job would re-run everything it
+    feeds. In the API prompt each varying row (and each text row naming one) is
+    served by a copy of the node with id `<id>_num_N`, and the original keeps
+    only the steady rows, byte-identical in every job. The workflow never
+    contains the copies.
+  - Each job's embedded workflow has that run's single values, written to BOTH
+    `widgets_values` and `widgets_values_named`: frontend 1.62.4 saves both and
+    loads the named one (rig-verified).
+  - Backend: a list that arrives un-split (an API script) sends its first
+    number with a warning; an un-split dropdown list cannot be recognised there
+    and is sent verbatim.
+- **`{Row Name}` in a text row** (`_fill_placeholders`, backend): replaced,
+  any case, by `str()` of what that row's output sends, by `off` when the row
+  is unticked; the first of two same-named rows answers, an unnamed row answers
+  to `num_N`, filled-in text is not searched again, and braces naming no row
+  are left alone. `value_runs.js` mirrors only the MATCH, to know which text
+  rows vary.
 - **Layout.** The name box and the value box each take half of the row's free
   width (owner ask 2026-12-08), and a text row's value is left-aligned.
 
