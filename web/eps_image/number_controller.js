@@ -286,6 +286,16 @@
  *     literal widget values are validated), so `rowProblem` marks the box and
  *     says so when the text is not one of the wired dropdown's options.
  *
+ * **Several values in one row (owner ask 2026-12-28).** `2.0, 4.0` in a number
+ * row, or `euler, heun` in a dropdown row, queues the workflow once per value,
+ * and every list row is crossed with every other. The box holds the list as
+ * the string that was typed; `value_runs.js` reads it and splits the queued
+ * prompt into separate jobs (installed from `init()`), so the backend only
+ * ever sees single values. This file's part: a number row accepts a list
+ * (`valueFromTyping`, `holdsNonNumericText`, `valueForAdoptedType`), and the
+ * hint line counts the runs before you queue (`runsText`). Plain text rows are
+ * never split: a comma in a prompt is just a comma.
+ *
  * Fail-soft throughout (FORMAT.md section 7/8): `parseValues` never throws
  * on a malformed `values` string -- it degrades to `{}`, which
  * `computeVisibleRowCount` turns into exactly one blank spare row, never an
@@ -294,8 +304,10 @@
  */
 
 import { app } from '../../../scripts/app.js'
+import { api } from '../../../scripts/api.js'
 import { loggerFor, showToast, subscribeWidgetsChangedExternally } from '../lora_library/api.js'
 import { chainHook, el, findWidget, installMinWidth, linkById, nodeClassOf } from '../lora_library/panel_helpers.js'
+import { queueEachCombination, splitChoices, splitNumbers, valuesOfRow } from './value_runs.js'
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -659,7 +671,8 @@ export function parseNumericInput(text) {
  * *jsonType* -- or `undefined` for "do not commit yet" (module docstring's
  * "Text rows" paragraph). A text row keeps exactly what was typed, the empty
  * string included. A number row waits for a complete number, so a mid-typing
- * `-` never overwrites the last good one. An unwired row has no socket to
+ * `-` never overwrites the last good one; a comma list of numbers is kept as
+ * typed. An unwired row has no socket to
  * obey: text that reads as a number is that number, an emptied box is the
  * blank row's `0`, and anything else is kept as text. Pure; exported for
  * tests.
@@ -669,6 +682,7 @@ export function valueFromTyping(text, jsonType) {
   if (jsonType === TEXT_TYPE) return text
   const n = parseNumericInput(text)
   if (n !== null) return n
+  if (splitNumbers(text)) return text
   if (jsonType !== WILDCARD) return undefined
   return text.trim() === '' ? 0 : text
 }
@@ -693,17 +707,19 @@ export function typingTypeFor(entry, liveType) {
   return WILDCARD
 }
 
-/** Whether *value* is text that does not read as a number (and is not
- * blank) -- what cannot be sent to a number socket. Exported for tests. */
+/** Whether *value* is text that does not read as a number or a comma list of
+ * numbers (and is not blank) -- what cannot be sent to a number socket. Exported for tests. */
 export function holdsNonNumericText(value) {
-  return typeof value === 'string' && value.trim() !== '' && parseNumericInput(value) === null
+  if (typeof value !== 'string' || value.trim() === '') return false
+  return parseNumericInput(value) === null && !splitNumbers(value)
 }
 
 /**
  * The stored value a row should hold once it has adopted *jsonType* (module
  * docstring's "Text rows" paragraph): a number becomes its text for a text
  * row; text that reads as a number (or is blank) becomes that number for a
- * number row. Everything else is returned unchanged -- text that is not a
+ * number row, and so does a comma list with only one number in it (`2.0,`).
+ * Everything else is returned unchanged -- text that is not a
  * number stays as it is on a number row, where `rowProblem` reports it and
  * the backend sends `0`. Pure; exported for tests.
  */
@@ -711,7 +727,8 @@ export function valueForAdoptedType(value, jsonType) {
   if (jsonType === TEXT_TYPE) return typeof value === 'number' ? String(value) : value
   if ((jsonType === 'INT' || jsonType === 'FLOAT') && typeof value === 'string') {
     if (value.trim() === '') return 0
-    const n = parseNumericInput(value)
+    const list = splitNumbers(value)
+    const n = list?.length === 1 ? list[0] : parseNumericInput(value)
     return n === null ? value : n
   }
   return value
@@ -737,7 +754,10 @@ export function roundHalfAwayFromZero(value) {
  */
 export function displayValueFor(value, jsonType) {
   const stored = normalizeStoredValue(value)
-  if (typeof stored === 'string') return stored // text is shown as stored
+  if (typeof stored === 'string') {
+    const list = jsonType === 'INT' ? splitNumbers(stored) : null
+    return list ? list.map(roundHalfAwayFromZero).join(', ') : stored // text is shown as stored
+  }
   return jsonType === 'INT' ? roundHalfAwayFromZero(stored) : stored
 }
 
@@ -1091,15 +1111,44 @@ export function comboMismatch(value, inputName, options) {
  */
 function rowProblem(node, idx, value, jsonType) {
   if ((jsonType === 'INT' || jsonType === 'FLOAT') && typeof value === 'string') {
+    if (splitNumbers(value)) return ''
     return 'This row feeds a number input but holds text, so it sends 0. Type a number.'
   }
   if (jsonType !== TEXT_TYPE) return ''
   for (const { input, type, widget } of targetWidgets(node, idx)) {
     if (type !== 'COMBO') continue
-    const problem = comboMismatch(value, input, widget.options?.values)
-    if (problem) return problem
+    const options = widget.options?.values
+    for (const choice of splitChoices(value, options) || [value]) {
+      const problem = comboMismatch(choice, input, options)
+      if (problem) return problem
+    }
   }
   return ''
+}
+
+/**
+ * The hint line for *counts*, the number of values in each list row: how many
+ * runs one click will queue, or the plain hint when no row holds a list. Pure;
+ * exported for tests.
+ */
+export function runsText(counts) {
+  const lists = counts.filter((count) => count > 1)
+  if (lists.length === 0) return 'One row per value. Separate several with commas.'
+  const total = lists.reduce((product, count) => product * count, 1)
+  const how = lists.length > 1 ? ` (${lists.join(' \u00d7 ')})` : ''
+  return `Runs: ${total}${how}, each queued as its own job.`
+}
+
+/** How many values each wired, ticked row of *node* will run with. */
+function rowRunCounts(node, map) {
+  return outputEntries(node)
+    .filter((entry) => entry.wired)
+    .map((entry) => {
+      const isDropdown = resolveAdoptedType(collectSlotLinkTypes(node, entry.idx)).type === 'COMBO'
+      const target = targetWidgets(node, entry.idx).find(({ type }) => type === 'COMBO')
+      const dropdown = isDropdown ? { options: target?.widget.options?.values } : null
+      return valuesOfRow(map[entry.name], dropdown)?.length ?? 1
+    })
 }
 
 /**
@@ -1610,7 +1659,7 @@ let stylesInjected = false
 
 const CSS_TEXT = `
 .epsnc-root { display: flex; flex-direction: column; width: 100%; height: 100%; box-sizing: border-box; overflow: hidden; background: var(--comfy-input-bg, #1e1e1e); border: 1px solid var(--border-color, #444); border-radius: 4px; font-family: inherit; font-size: 11px; color: var(--input-text, #ccc); }
-.epsnc-hint { flex: 0 0 auto; padding: 4px 7px 2px; color: var(--descrip-text, #999); font-size: 10px; }
+.epsnc-hint { flex: 0 0 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 4px 7px 2px; color: var(--descrip-text, #999); font-size: 10px; }
 .epsnc-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 2px 5px 5px; }
 .epsnc-row { display: flex; align-items: center; gap: 5px; padding: 2px 0; opacity: 1; transition: opacity 0.1s ease; }
 .epsnc-row-disabled { opacity: 0.45; }
@@ -1638,12 +1687,15 @@ function injectStyles() {
 function tooltipForType(jsonType) {
   if (jsonType === 'INT') return "Wired as a whole number (INT) -- matches what it's plugged into."
   if (jsonType === 'FLOAT') return "Wired as a decimal (FLOAT) -- matches what it's plugged into."
-  if (jsonType === TEXT_TYPE) return 'Wired as text -- sent exactly as typed.'
+  if (jsonType === TEXT_TYPE) {
+    return "Wired as text -- sent as typed. {Row Name} is replaced by that row's value."
+  }
   return 'Not wired yet. Connect this output and it becomes a whole number, a decimal or text to match.'
 }
 
 const VALUE_BOX_TOOLTIP =
-  'What this output sends: a whole number, a decimal, or text. Wired into a dropdown, type one of its options exactly.'
+  'What this output sends: a whole number, a decimal, or text. Wired into a dropdown, type one of its options exactly. ' +
+  'For numbers and dropdowns, separate several values with commas to run once with each.'
 
 /**
  * The panel's own CONTENT height for *rowCount* visible rows -- hint strip
@@ -1864,7 +1916,7 @@ function renderRows(state) {
     // checkbox's own state consulted first.
     // A text row (wired as text, or unwired and holding text) reads left to
     // right; a number stays right-aligned.
-    const isText = jsonType === TEXT_TYPE || typeof value === 'string'
+    const isText = jsonType === TEXT_TYPE || (typeof value === 'string' && !splitNumbers(value))
     row.el.className =
       'epsnc-row' + (enabled ? '' : ' epsnc-row-disabled') + (isText ? ' epsnc-row-text' : '')
     row.valueInput.className = problem ? 'epsnc-row-value epsnc-row-value-bad' : 'epsnc-row-value'
@@ -1873,17 +1925,15 @@ function renderRows(state) {
     row.valueInput.setAttribute('inputmode', isText ? 'text' : 'decimal')
   }
 
+  state.hintEl.textContent = runsText(rowRunCounts(state.node, map))
   growNodeToFitRows(state)
 }
 
 function buildUi(state) {
   injectStyles()
-  const hint = el('div', {
-    className: 'epsnc-hint',
-    text: 'One row per value: a whole number, a decimal or text.'
-  })
+  state.hintEl = el('div', { className: 'epsnc-hint' })
   state.listEl = el('div', { className: 'epsnc-list' })
-  state.root = el('div', { className: 'epsnc-root' }, [hint, state.listEl])
+  state.root = el('div', { className: 'epsnc-root' }, [state.hintEl, state.listEl])
   attachDomWidget(state)
   renderRows(state) // initial paint -- whatever the widget already holds at attach time
 }
@@ -2130,12 +2180,38 @@ function wireTypeVeto(node) {
 // Public entry points (called from web/eps_image.js)
 // ---------------------------------------------------------------------------
 
-/** Frontend-only one-time setup. EPSNumberController is a real backend node
- * (no frontend-only type registration needed) -- everything here is
- * per-instance, done in attach(). Kept as an export because eps_image.js
- * calls it unconditionally, matching every sibling module's identical
- * no-op init(). */
-export function init() {}
+/** What input *inputName* of node class *classType* is, from the definition
+ * the frontend registered: `{ dropdown, options }`, or null when unknown. */
+function describeInput(classType, inputName) {
+  const spec = globalThis.LiteGraph?.registered_node_types?.[classType]?.nodeData?.input
+  const input = spec?.required?.[inputName] ?? spec?.optional?.[inputName]
+  if (!Array.isArray(input)) return null
+  if (Array.isArray(input[0])) return { dropdown: true, options: input[0] }
+  return { dropdown: input[0] === 'COMBO', options: input[1]?.options }
+}
+
+let queueWrapped = false
+
+/** One-time setup: the queue wrapper that turns list rows into one job per
+ * combination (`value_runs.js`). Installed after EPS Image Grid's own
+ * `queuePrompt` wrapper (`eps_image.js` init order), so the grid sees every
+ * job. Everything else here is per-instance, done in `attach()`. */
+export function init() {
+  if (queueWrapped || typeof api.queuePrompt !== 'function') return
+  queueWrapped = true
+  api.queuePrompt = queueEachCombination(api.queuePrompt, {
+    describeInput,
+    onQueued: (total) =>
+      showToast('info', NODE_TITLE, `Queued ${total} runs, one per combination.`, { warn }),
+    onStopped: (queued, total) =>
+      showToast(
+        'error',
+        NODE_TITLE,
+        `Stopped after queueing ${queued} of ${total} runs. The ones already queued will still run.`,
+        { warn }
+      )
+  })
+}
 
 /**
  * Per-node-instance attach; no-op unless *node* is an EPSNumberController.

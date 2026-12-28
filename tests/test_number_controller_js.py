@@ -332,6 +332,13 @@ VALUE_FROM_TYPING_CASES = [
     ("portrait", "*", "portrait"),
     ("-", "*", "-"),
     ("12abc", "*", "12abc"),
+    # A comma list of numbers is kept as typed, wired or not; a broken one is
+    # not committed to a number row.
+    ("2.0, 4.0", "FLOAT", "2.0, 4.0"),
+    ("2, 4", "INT", "2, 4"),
+    ("2.0,", "FLOAT", "2.0,"),
+    ("2.0, x", "FLOAT", None),
+    ("2.0, 4.0", "*", "2.0, 4.0"),
 ]
 
 #: (stored value, adopted type, expected valueForAdoptedType()).
@@ -345,6 +352,8 @@ VALUE_FOR_ADOPTED_TYPE_CASES = [
     ("", "INT", 0),
     ("portrait", "INT", "portrait"),  # not a number: left for rowProblem to report
     (2.5, "INT", 2.5),  # the stored number is never rounded, only the display
+    ("2, 4", "FLOAT", "2, 4"),
+    ("2.5,", "FLOAT", 2.5),  # a list of one is that number
     ("30", "*", "30"),  # unwired: nothing to convert to
     (30, "*", 30),
 ]
@@ -353,6 +362,8 @@ VALUE_FOR_ADOPTED_TYPE_CASES = [
 HOLDS_NON_NUMERIC_TEXT_CASES = [
     ("portrait", True),
     ("12abc", True),
+    ("2.0, 4.0", False),
+    ("moody, 35mm", True),
     ("30", False),
     (" 7.5 ", False),
     ("", False),
@@ -1385,6 +1396,7 @@ def number_controller_api(tmp_path_factory: pytest.TempPathFactory) -> dict:
     module_dir = layout / "extensions" / "comfyui-epsnodes" / "eps_image"
     module_dir.mkdir(parents=True)
     shutil.copyfile(NUMBER_CONTROLLER_JS, module_dir / "number_controller.js")
+    shutil.copyfile(NUMBER_CONTROLLER_JS.parent / "value_runs.js", module_dir / "value_runs.js")
 
     scripts = layout / "scripts"
     scripts.mkdir(parents=True, exist_ok=True)
