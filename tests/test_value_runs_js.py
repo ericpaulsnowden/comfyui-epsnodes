@@ -65,7 +65,7 @@ def _run(tmp_path: Path, body: str):
     probe.write_text(
         PRELUDE + body + "\nprocess.stdout.write(JSON.stringify(out))\n", encoding="utf-8"
     )
-    done = subprocess.run([NODE, str(probe)], capture_output=True, text=True, timeout=30)
+    done = subprocess.run([NODE, str(probe)], capture_output=True, encoding="utf-8", timeout=30)
     assert done.returncode == 0, done.stderr
     return json.loads(done.stdout)
 
@@ -304,7 +304,7 @@ process.stdout.write(JSON.stringify({
 """,
         encoding="utf-8",
     )
-    done = subprocess.run([NODE, str(probe)], capture_output=True, text=True, timeout=30)
+    done = subprocess.run([NODE, str(probe)], capture_output=True, encoding="utf-8", timeout=30)
     assert done.returncode == 0, done.stderr
     out = json.loads(done.stdout)
     assert out["text"][0].startswith("One row per value")
