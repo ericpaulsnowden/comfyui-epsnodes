@@ -205,6 +205,7 @@ _SWITCHER_JS_CLOSURE = (
     "switcher.js",
     "owned_link_colour.js",
     "number_controller.js",
+    "value_runs.js",
     "bypass.js",
     "distributor.js",
 )

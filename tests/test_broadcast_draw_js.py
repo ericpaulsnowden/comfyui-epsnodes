@@ -568,6 +568,7 @@ def probe(tmp_path_factory: pytest.TempPathFactory) -> dict:
             "broadcast_plan.js",
             "bypass.js",
             "number_controller.js",
+            "value_runs.js",
             "distributor.js",
             "owned_link_colour.js",
         ),
