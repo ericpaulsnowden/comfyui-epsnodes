@@ -34,6 +34,7 @@ CROSS_SWEEP_MODULES = (
     "broadcast_ui.js",
     "bypass.js",
     "number_controller.js",
+    "value_runs.js",
     "distributor.js",
     "owned_link_colour.js",
 )

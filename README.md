@@ -97,7 +97,7 @@ section further down; this is the map.
 | [**EPS Group Bypass**](#eps-group-bypass-shipped) | An on/off switch for a whole group: pick the group from a dropdown and switch it off to bypass every node in it (or mute them, with the `mute` switch on). Wire a boolean into the switch — an EPS Number Controller row set to 1 or 0, or any toggle — and that drives the group instead. The group changes the moment the switch does, before you run. *(v1.14.0)* | Nothing — drag-and-drop with core nodes; pairs with the Number Controller. |
 | [**EPS Splat Placement**](#eps-splat-placement-shipped) | Makes core **Render Splat** draw a gaussian splat exactly as the 3D viewer (Save Splat, Preview Splat, Load 3D) shows it, by moving, rotating and scaling the splat the way the viewer did. Without it, a splat you fitted to the viewer renders as a dot. *(v0.100.0)* | Core's Get Splat and Render Splat, plus the viewer node's `model_3d_info` and `camera_info`. |
 | [**EPS Node Audit**](#eps-node-audit-shipped) | A plain-language look at what your other installed node packs can reach: their web routes, where they've called out to, and a scan of their code for a few patterns worth knowing about — green/yellow/red per pack, with a verbose toggle for the technical detail. | Nothing — reads whatever else is installed. |
-| [**EPS Value Controller**](#eps-value-controller-shipped) | Formerly EPS Number Controller. Every hand-typed value a workflow uses, kept in one place: named rows, each a plain box. Wire one into a socket and it quietly becomes the right kind of value for it — a whole number, a decimal, text (dropdowns included), or an on/off switch you drive with a 1 or a 0. Untick a row and whatever it was plugged into goes back to its own value. The Universal State Controller can save and recall the whole set, including which rows are switched on. | Nothing — drag-and-drop with core nodes. |
+| [**EPS Value Controller**](#eps-value-controller-shipped) | Formerly EPS Number Controller. Every hand-typed value a workflow uses, kept in one place: named rows, each a plain box. Wire one into a socket and it quietly becomes the right kind of value for it — a whole number, a decimal, text (dropdowns included), or an on/off switch you drive with a 1 or a 0. Separate several numbers or dropdown options with commas and every combination is queued. Untick a row and whatever it was plugged into goes back to its own value. The Universal State Controller can save and recall the whole set, including which rows are switched on. | Nothing — drag-and-drop with core nodes. |
 | [**EPS Checkpoint Switcher**](#eps-checkpoint-switcher-shipped) | Tick several checkpoint files in a list; one queue runs the workflow once per ticked checkpoint, with each run's model, CLIP, and VAE kept together and a label for save paths. | Your checkpoint files — drag-and-drop with core nodes. |
 | [**EPS Resolution**](#eps-resolution-shipped) | Image-first resize + size in one node: target size (with a drag pad, a ratio lock you can type your own ratio into, and a rotate button), four resize modes, and the original image + both sets of dimensions passed through. Named size presets are shared across your machines — tick several and one Run resizes once per preset. Wire in extra images and they all come out at the same target size in one Run — or set `scale_multiplier` and each comes out at its own size × that factor (a negative factor divides: `-2` halves). | Nothing — drag-and-drop with core nodes. |
 | [**EPS Image Grid**](#eps-image-grid-shipped) | Collects images across separate Runs into a buffer that survives restarts, shows them as a thumbnail grid, and fans the whole set out on demand. Add whole batches at once — a multiselect picker, a folder importer, or one big drag. | Nothing — drag-and-drop with core nodes. |
@@ -1084,6 +1084,34 @@ of it.
     up once when you leave the box.
   - **One line.** The box is a single line; long text scrolls sideways. Long
     prompts belong in the Prompt Notebook.
+
+- **Several values in one row run every combination.** Separate them with
+  commas in a number or dropdown row. With `2.0, 4.0` in `Upscale Factor` and
+  `4.0, 6.0, 8.0` in `Creativity`, one click on Run queues six jobs:
+  2.0/4.0, 4.0/4.0, 2.0/6.0, 4.0/6.0, 2.0/8.0, 4.0/8.0.
+  - **The node says how many first.** The line above the rows reads
+    `Runs: 6 (2 × 3)` before you queue anything. Two Value Controllers in one
+    workflow multiply each other, and each shows only its own count.
+  - **Each combination is its own job.** Its files are saved as soon as it
+    finishes, and you can cancel the rest from the queue. An image it saved
+    reopens with that run's single values. Several images feeding the
+    same step are all run at every combination.
+  - **What doesn't change isn't redone.** If the sampler doesn't depend on the
+    rows with several values, it runs once and all six upscales use its result.
+    All six share one seed, even with the seed set to randomize.
+  - **The top row changes fastest.** Put anything slow to switch, such as a
+    checkpoint, in the lowest of these rows, so it loads as few times as possible.
+  - **Text rows keep their commas.** A prompt like `moody, 35mm` is sent whole.
+  - **On/off rows take one value.** `0, 1` is not accepted there.
+  - **A comma is not a decimal point.** `2,5` means 2 and then 5.
+  - **Only wired, ticked rows count,** and only the Run button does this. An
+    API script that sends a list gets the first number, with a warning in the
+    server log; a dropdown list is sent whole and will not match an option.
+- **Put a row's value in a filename.** In a text row, `{Row Name}` becomes that
+  row's value. Wire a row holding `up_{Upscale Factor}_c{Creativity}` into a
+  save node's `filename_prefix` and the files are named `up_2.0_c4.0`,
+  `up_4.0_c4.0` and so on. An unticked row reads `off`. Braces that don't match
+  a row's name are left as they are.
 
 - **The name and the value share the row equally.** Each takes half of the
   width, and both grow as you widen the node.

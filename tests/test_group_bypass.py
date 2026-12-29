@@ -29,7 +29,7 @@ from tests.served_layout import build_served_layout
 
 NODE = shutil.which("node")
 
-GROUP_BYPASS_MODULES = ("group_bypass.js", "number_controller.js", "button_row.js")
+GROUP_BYPASS_MODULES = ("group_bypass.js", "number_controller.js", "value_runs.js", "button_row.js")
 
 # ------------------------------------------------------------------ backend
 

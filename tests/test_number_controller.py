@@ -615,6 +615,67 @@ class TestTextRows:
 # ------------------------------------------------------------- class shape
 
 
+class TestSeveralValuesInOneRow:
+    """The page queues one job per value (tests/test_value_runs_js.py); this is
+    what an un-split list from an API script does."""
+
+    @pytest.mark.parametrize(
+        ("stored", "type_", "expected"),
+        [("2.0, 4.0", "FLOAT", 2.0), ("2.5, 4", "INT", 3), (" , 7,", "INT", 7)],
+    )
+    def test_a_number_row_uses_the_first_and_warns(
+        self, stored: str, type_: str, expected: float, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with caplog.at_level(logging.WARNING, logger="eps_image"):
+            result = EPSNumberController().get_numbers(_values(num_1=_row("u", stored, type_)))
+        assert result[0] == expected
+        assert type(result[0]) is type(expected)
+        assert "several values" in caplog.text
+
+    @pytest.mark.parametrize("stored", ["2, x", ",", "2, nan", "1, inf"])
+    def test_a_broken_list_still_reads_as_zero(self, stored: str) -> None:
+        assert EPSNumberController().get_numbers(_values(num_1=_row("u", stored, "FLOAT")))[0] == 0
+
+    def test_an_on_off_row_takes_one_value(self) -> None:
+        result = EPSNumberController().get_numbers(_values(num_1=_row("u", "1, 0", "BOOLEAN")))
+        assert result[0] is False
+
+    def test_text_keeps_its_commas(self) -> None:
+        values = _values(num_1=_row("p", "moody, 35mm", "STRING"))
+        assert EPSNumberController().get_numbers(values)[0] == "moody, 35mm"
+
+
+class TestRowNamesInText:
+    def _text(self, text: str, **rows: dict) -> object:
+        return EPSNumberController().get_numbers(
+            _values(num_1=_row("file", text, "STRING"), **rows)
+        )[0]
+
+    def test_filled_with_each_value_as_it_is_sent(self) -> None:
+        text = self._text(
+            "up_{Upscale Factor}_c{ creativity }_{num_4}_{sampler}",
+            num_2=_row("Upscale Factor", 2, "FLOAT"),
+            num_3=_row(" Creativity ", 6.4, "INT"),
+            num_4=_row("", 9, "*"),
+            num_5=_row("sampler", "euler", "STRING"),
+        )
+        assert text == "up_2.0_c6_9_euler"
+
+    def test_unticked_row_reads_off(self) -> None:
+        assert self._text("{cfg}", num_2={**_row("cfg", 7, "*"), "enabled": False}) == "off"
+
+    @pytest.mark.parametrize("text", ["{red|blue}", "%date:yyyy%", "{", "{}", "{nobody}"])
+    def test_anything_else_in_braces_is_left_alone(self, text: str) -> None:
+        assert self._text(text, num_2=_row("cfg", 7, "FLOAT")) == text
+
+    def test_filled_text_is_not_searched_again(self) -> None:
+        assert self._text("{b}", num_2=_row("b", "{file}", "STRING")) == "{file}"
+
+    def test_first_of_two_rows_with_one_name_answers(self) -> None:
+        rows = {"num_2": _row("x", 1, "INT"), "num_3": _row("x", 2, "INT")}
+        assert self._text("{x}", **rows) == "1"
+
+
 class TestClassShape:
     def test_category(self) -> None:
         assert EPSNumberController.CATEGORY == "EPSNodes/Controllers"
