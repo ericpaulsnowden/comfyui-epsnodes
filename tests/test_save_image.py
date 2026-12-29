@@ -16,6 +16,7 @@ import re
 import sys
 import types
 from pathlib import Path
+from typing import ClassVar
 
 import numpy as np
 import pytest
@@ -150,6 +151,151 @@ class TestBakeSolo:
         pr = {"5:3": {"class_type": "EPSCrossSweep", "inputs": {}}}
         _w, p2, baked = m.bake_solo(None, pr, {"token": "t1", "node": "5:3"})
         assert baked is True and p2["5:3"]["inputs"]["solo_run"] == "t1"
+
+
+class TestNamedWidgetValues:
+    """Newer frontends (seen on 1.62.4) save every widget value twice, in
+    ``widgets_values`` and in ``widgets_values_named`` (keyed by widget name),
+    and restore from the named one alone, so a bake must reach both."""
+
+    INFO: ClassVar[dict] = {"token": "i2_t1", "node": "5"}
+    PINS: ClassVar[dict] = {
+        "7": m.PinnedWidget("LoraLibraryNotebook", "pinned", "NB-PIN"),
+        "9:2": m.PinnedWidget("LoraLibraryApplySet", "pinned_state", "AS-PIN"),
+    }
+
+    @staticmethod
+    def _workflow() -> dict:
+        return {
+            "nodes": [
+                {
+                    "id": 5,
+                    "type": "EPSCrossSweep",
+                    "widgets_values": ["", "multiply", "multiply", ""],
+                    "widgets_values_named": {
+                        "base_folder": "",
+                        "pair_mode": "multiply",
+                        "sweep_mode": "multiply",
+                        "solo_run": "",
+                        "tail": 1,
+                    },
+                },
+                {
+                    "id": 7,
+                    "type": "LoraLibraryNotebook",
+                    "widgets_values": ["loras.md", "Portrait", ""],
+                    "widgets_values_named": {
+                        "file": "loras.md",
+                        "entry": "Portrait",
+                        "pinned": "",
+                    },
+                },
+                {"id": 9, "type": "uuid-a"},
+            ],
+            "definitions": {
+                "subgraphs": [
+                    {
+                        "id": "uuid-a",
+                        "nodes": [
+                            {
+                                "id": 2,
+                                "type": "LoraLibraryApplySet",
+                                "widgets_values": ["my-set", 1.0, 0, "", "(any)"],
+                                "widgets_values_named": {
+                                    "set": "my-set",
+                                    "pinned_state": "",
+                                    "mirrors loader": "(any)",
+                                },
+                            }
+                        ],
+                    }
+                ]
+            },
+        }
+
+    def test_solo_and_pins_land_in_both_fields_root_and_subgraph(self) -> None:
+        wf = self._workflow()
+        out, _p, baked, pinned = m.bake_provenance(wf, None, self.INFO, self.PINS)
+        assert baked is True and pinned == ["7", "9:2"]
+        solo, notebook = out["nodes"][:2]
+        apply_set = out["definitions"]["subgraphs"][0]["nodes"][0]
+        assert solo["widgets_values"][3] == "i2_t1"
+        assert notebook["widgets_values"][2] == "NB-PIN"
+        assert apply_set["widgets_values"][3] == "AS-PIN"
+        # only the baked name changes, everything beside it is kept
+        assert solo["widgets_values_named"] == {
+            "base_folder": "",
+            "pair_mode": "multiply",
+            "sweep_mode": "multiply",
+            "solo_run": "i2_t1",
+            "tail": 1,
+        }
+        assert notebook["widgets_values_named"] == {
+            "file": "loras.md",
+            "entry": "Portrait",
+            "pinned": "NB-PIN",
+        }
+        assert apply_set["widgets_values_named"] == {
+            "set": "my-set",
+            "pinned_state": "AS-PIN",
+            "mirrors loader": "(any)",
+        }
+        assert wf == self._workflow()  # the caller's dict was never mutated
+
+    def test_inplace_bake_is_undone_byte_for_byte(self) -> None:
+        wf = self._workflow()
+        del wf["nodes"][0]["widgets_values_named"]["solo_run"]
+        before = json.dumps(wf)
+        undo: list = []
+        m.bake_provenance_inplace(wf, None, self.INFO, self.PINS, undo)
+        assert wf["nodes"][0]["widgets_values_named"]["solo_run"] == "i2_t1"
+        assert wf["nodes"][1]["widgets_values_named"]["pinned"] == "NB-PIN"
+        m.undo_bakes(undo)
+        assert json.dumps(wf) == before  # dumps, not ==: key order counts too
+
+    def test_a_named_object_without_the_widget_gains_it(self) -> None:
+        # Saved before the tail widget existed: the frontend does not fall back
+        # to the (padded) array for a name the object lacks.
+        wf = self._workflow()
+        wf["nodes"][0]["widgets_values"] = ["", "multiply"]
+        wf["nodes"][0]["widgets_values_named"] = {"base_folder": ""}
+        out, _p, _baked = m.bake_solo(wf, None, self.INFO)
+        assert out["nodes"][0]["widgets_values"][3] == "i2_t1"
+        assert out["nodes"][0]["widgets_values_named"] == {"base_folder": "", "solo_run": "i2_t1"}
+
+    @pytest.mark.parametrize("named", [None, ["x"], "x"])
+    def test_an_odd_named_field_is_left_alone(self, named: object) -> None:
+        wf = self._workflow()
+        wf["nodes"][0]["widgets_values_named"] = named
+        out, _p, baked = m.bake_solo(wf, None, self.INFO)
+        assert baked is True
+        assert out["nodes"][0]["widgets_values_named"] == named
+
+    def test_the_field_is_never_added_for_an_older_frontend(self) -> None:
+        wf = self._workflow()
+        inner = wf["definitions"]["subgraphs"][0]["nodes"][0]
+        for node in (*wf["nodes"][:2], inner):
+            del node["widgets_values_named"]
+        out, _p, baked, pinned = m.bake_provenance(wf, None, self.INFO, self.PINS)
+        assert baked is True and pinned == ["7", "9:2"]
+        assert "widgets_values_named" not in json.dumps(out)
+
+    def test_saved_png_carries_both_and_the_shared_workflow_is_restored(
+        self, fake_folder_paths: Path
+    ) -> None:
+        workflow = self._workflow()
+        result = m.EPSSaveImage().save(
+            [_image()],
+            filename_prefix="named",
+            run_info=json.dumps(self.INFO),
+            prompt={"5": {"class_type": "EPSCrossSweep", "inputs": {"solo_run": ""}}},
+            extra_pnginfo={"workflow": workflow},
+        )
+        png = Image.open(fake_folder_paths / result["ui"]["images"][0]["filename"])
+        saved = json.loads(png.text["workflow"])["nodes"][0]
+        assert saved["widgets_values"][3] == "i2_t1"
+        assert saved["widgets_values_named"]["solo_run"] == "i2_t1"
+        assert json.dumps(workflow) == json.dumps(self._workflow())
 
 
 class TestSaveRoundTrip:
